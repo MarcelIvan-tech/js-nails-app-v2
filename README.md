@@ -20,8 +20,16 @@ Aplicación web interactiva de cotización y agenda en tiempo real para **JS Nai
      3. **Horarios y Días:** abrir/cerrar días (Lun–Dom), personalizar turnos, duración de bloque (`2.5h` / `3h`), antelación mínima y bloqueos manuales.
      4. **Galería y Configuración:** subir sets al bucket de Storage, ocultar/mostrar fotos, y editar anticipo fijo o WhatsApp receptor.
    * **Exportación PNG HD (2x) exclusiva de Admin:** descarga nítida mediante `html-to-image` tanto del **Ticket Digital** como del **Calendario** (Vista Semanal con horarios exactos + Vista Mensual) con **0% datos personales de clientas**.
-3. **Fase 3 (Siguiente):**
-   * Sincronización en tiempo real con **Google Calendar API** (`FreeBusy` para mostrar ocupados en rojo con 100% de privacidad + creación/cancelación automática de eventos al confirmar anticipo).
+3. **Fase 3 (Completada — Sincronización Google Calendar Tiempo Real):**
+   * Cliente REST ligero sin dependencias pesadas (`node:crypto` + `fetch()` con Service Account JWT RS256) en [`src/lib/google-calendar.ts`](./src/lib/google-calendar.ts).
+   * Consulta en tiempo real vía `freebusy.query` sobre `GOOGLE_CALENDAR_IDS` en zona `America/Mexico_City`: cualquier evento personal en Google Calendar bloquea automáticamente los turnos traslapados en rojo (`No disponible`) con **0% PII**.
+   * Escritura sincronizada desde `/admin`: al confirmar anticipo o crear cita manual, crea evento morado (`colorId: '3'`) con desglose completo y guarda `google_event_id` (con rollback automático si Google falla); al cancelar elimina el evento y libera el espacio.
+
+---
+
+## Plan Maestro de Pruebas (QA)
+
+* Consulta la matriz de **24 casos de prueba funcionales, seguridad y PNG HD** en [`docs/QA_TEST_PLAN.md`](./docs/QA_TEST_PLAN.md).
 
 ---
 
@@ -62,3 +70,14 @@ npm run build      # Compila bundle de producción
    * `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    * `SUPABASE_SERVICE_ROLE_KEY` *(solo servidor — nunca exponer como `NEXT_PUBLIC_`)*
    * `ADMIN_ALLOWED_EMAILS=correo_novia@ejemplo.com,tu_correo@ejemplo.com`
+
+---
+
+## Configuración Rápida de Google Calendar (Fase 3)
+
+1. En [Google Cloud Console](https://console.cloud.google.com) habilita **Google Calendar API** y crea una **Service Account** con llave JSON.
+2. En el Google Calendar de tu novia (*Configuración y uso compartido → Compartir con determinadas personas*), agrega el `client_email` de la Service Account con permiso **Hacer cambios en eventos**.
+3. Agrega estas 3 variables en `.env.local` y en **Netlify → Environment variables** *(solo servidor)*:
+   * `GOOGLE_CALENDAR_IDS=correo_calendario@gmail.com`
+   * `GOOGLE_SERVICE_ACCOUNT_EMAIL=...@....iam.gserviceaccount.com`
+   * `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"`

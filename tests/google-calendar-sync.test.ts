@@ -51,13 +51,19 @@ describe('Google Calendar Zero-Dependency Client (Phase 3)', () => {
     expect(
       isGoogleCalendarConfigured({
         email: 'bot@proj.iam.gserviceaccount.com',
+        privateKey: '""',
+      })
+    ).toBe(false);
+    expect(
+      isGoogleCalendarConfigured({
+        email: 'bot@proj.iam.gserviceaccount.com',
         privateKey: '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----',
       })
     ).toBe(true);
   });
 
   it('normalizes escaped \\n newlines and surrounding quotes in private keys', () => {
-    const raw = '"-----BEGIN PRIVATE KEY-----\\nLINE1\\nLINE2\\n-----END PRIVATE KEY-----"';
+    const raw = '"-----BEGIN PRIVATE KEY-----\\r\\nLINE1\\nLINE2\\n-----END PRIVATE KEY-----"';
     expect(normalizePrivateKey(raw)).toBe(
       '-----BEGIN PRIVATE KEY-----\nLINE1\nLINE2\n-----END PRIVATE KEY-----'
     );
@@ -402,16 +408,16 @@ describe('Google Calendar Zero-Dependency Client (Phase 3)', () => {
         }),
         update: (patch: Record<string, unknown>) => {
           updateCalls.push(patch);
-          return {
-            eq: () => ({
-              select: () => ({
-                single: async () => ({
-                  data: { ...pendingRow, ...patch },
-                  error: null,
-                }),
+          const queryNode = {
+            eq: () => queryNode,
+            select: () => ({
+              single: async () => ({
+                data: { ...pendingRow, ...patch },
+                error: null,
               }),
             }),
           };
+          return queryNode;
         },
       }),
     };
@@ -449,16 +455,16 @@ describe('Google Calendar Zero-Dependency Client (Phase 3)', () => {
         }),
         update: (patch: Record<string, unknown>) => {
           persistedPatches.push(patch);
-          return {
-            eq: () => ({
-              select: () => ({
-                single: async () => ({
-                  data: { ...pendingRow, ...patch },
-                  error: null,
-                }),
+          const queryNode = {
+            eq: () => queryNode,
+            select: () => ({
+              single: async () => ({
+                data: { ...pendingRow, ...patch },
+                error: null,
               }),
             }),
           };
+          return queryNode;
         },
       }),
     };
@@ -574,5 +580,92 @@ describe('Google Calendar Zero-Dependency Client (Phase 3)', () => {
     );
     expect(resManualFail.status).toBe(503);
     expect(deleteRowSpy).toHaveBeenCalledWith('id', 'manual-9');
+
+    // 5. If saving google_event_id fails in DB after createEvent, deleteEvent rolls back orphan and returns 503
+    const orphanDeleteSpy = vi.fn().mockResolvedValue(undefined);
+    const orphanDb = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            single: async () => ({ data: pendingRow, error: null }),
+          }),
+        }),
+        update: (patch: Record<string, unknown>) => {
+          const isSavingEventId = 'google_event_id' in patch;
+          const queryNode = {
+            eq: () => queryNode,
+            select: () => ({
+              single: async () =>
+                isSavingEventId
+                  ? { data: null, error: { message: 'write failed' } }
+                  : { data: { ...pendingRow, ...patch }, error: null },
+            }),
+          };
+          return queryNode;
+        },
+      }),
+    };
+    const resOrphanSaveFail = await handleAdminUpdateAppointment(
+      pendingRow.id,
+      { status: 'confirmed' },
+      {
+        requireAdmin: okGuard,
+        getServiceClient: () => orphanDb as never,
+        googleCalendar: {
+          isConfigured: () => true,
+          fetchFreeBusy: async () => [],
+          createEvent: async () => ({ eventId: 'evt-orphan-1' }),
+          deleteEvent: orphanDeleteSpy,
+        },
+      }
+    );
+    expect(resOrphanSaveFail.status).toBe(503);
+    expect(orphanDeleteSpy).toHaveBeenCalledWith('evt-orphan-1');
+  });
+
+  it('chunks FreeBusy queries >60 days to avoid Google 90-day limit and flags availabilityUnavailable on SSR failure', async () => {
+    const { privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'tok-chunk', expires_in: 3600 }),
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          calendars: { primary: { busy: [] } },
+        }),
+      });
+
+    // 150-day range must be split into 3 chunks (<= 60 days each) + 1 token call = 4 fetches
+    await fetchGoogleCalendarFreeBusy(
+      '2026-12-01T00:00:00Z',
+      '2027-04-30T00:00:00Z',
+      {
+        serviceAccountEmail: 'bot@project.iam.gserviceaccount.com',
+        privateKey,
+        calendarIds: ['primary'],
+        fetchFn: fetchMock as unknown as typeof fetch,
+      }
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // SSR fallback sets availabilityUnavailable: true when Google FreeBusy errors
+    const ssrRes = await loadPublicStudioBootstrap({
+      throwOnDbError: false,
+      nowUtc: new Date('2026-12-01T15:00:00.000Z'),
+      googleFreeBusyFetcher: async () => {
+        throw new Error('Google outage');
+      },
+    });
+    expect(ssrRes.availabilityUnavailable).toBe(true);
   });
 });

@@ -21,6 +21,7 @@ export default async function HomePage() {
       galleryPhotos={bootstrap.galleryPhotos}
       initialBusyIntervals={bootstrap.busyIntervals}
       initialBlockedRules={bootstrap.blockedRules}
+      availabilityUnavailable={Boolean(bootstrap.availabilityUnavailable)}
       initialIsAdmin={adminSession.isAdmin}
       adminEmail={adminSession.email}
       persistAppointments={isSupabaseConfigured() && isSupabaseAdminConfigured()}

@@ -88,6 +88,12 @@ describe('Protected Admin CRUD API Handlers (Security & Validation)', () => {
       {
         requireAdmin: okGuard,
         getServiceClient: () => fakeDb as never,
+        googleCalendar: {
+          isConfigured: () => false,
+          fetchFreeBusy: async () => [],
+          createEvent: vi.fn(),
+          deleteEvent: vi.fn(),
+        },
       }
     );
 

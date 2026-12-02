@@ -6,6 +6,8 @@ const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
 const GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
 const CDMX_OFFSET_MS = -6 * 60 * 60 * 1000;
+const GOOGLE_FETCH_TIMEOUT_MS = 10_000;
+const MAX_FREEBUSY_CHUNK_MS = 60 * 24 * 60 * 60 * 1000;
 
 export interface GoogleCalendarRuntimeOptions {
   serviceAccountEmail?: string;
@@ -42,7 +44,7 @@ export function normalizePrivateKey(raw: string): string {
     (trimmed.startsWith("'") && trimmed.endsWith("'"))
       ? trimmed.slice(1, -1)
       : trimmed;
-  return unquoted.replace(/\\n/g, '\n').trim();
+  return unquoted.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').trim();
 }
 
 export function isGoogleCalendarConfigured(override?: {
@@ -52,9 +54,9 @@ export function isGoogleCalendarConfigured(override?: {
   const email = (
     override?.email ?? process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL ?? ''
   ).trim();
-  const key = (
-    override?.privateKey ?? process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY ?? ''
-  ).trim();
+  const rawKey =
+    override?.privateKey ?? process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY ?? '';
+  const key = normalizePrivateKey(rawKey);
   return Boolean(email && key);
 }
 
@@ -84,6 +86,15 @@ function getResolvedConfig(opts?: GoogleCalendarRuntimeOptions) {
     primaryCalendarId: calendarIds[0] || 'primary',
     fetchFn,
   };
+}
+
+function buildTokenCacheKey(email: string, privateKey: string): string {
+  const keyDigest = crypto
+    .createHash('sha256')
+    .update(privateKey)
+    .digest('hex')
+    .slice(0, 16);
+  return `${email}:${keyDigest}`;
 }
 
 export function createServiceAccountJwt(
@@ -118,7 +129,7 @@ export async function getGoogleAccessToken(
   opts?: GoogleCalendarRuntimeOptions
 ): Promise<string> {
   const cfg = getResolvedConfig(opts);
-  const cacheKey = `${cfg.email}:${cfg.calendarIds.join(',')}`;
+  const cacheKey = buildTokenCacheKey(cfg.email, cfg.privateKey);
   const nowMs = Date.now();
 
   if (
@@ -143,6 +154,7 @@ export async function getGoogleAccessToken(
       assertion,
     }).toString(),
     cache: 'no-store',
+    signal: AbortSignal.timeout(GOOGLE_FETCH_TIMEOUT_MS),
   });
 
   if (!res.ok) {
@@ -167,14 +179,12 @@ export async function getGoogleAccessToken(
   return data.access_token;
 }
 
-export async function fetchGoogleCalendarFreeBusy(
-  timeMinIso: string,
-  timeMaxIso: string,
-  opts?: GoogleCalendarRuntimeOptions
+async function fetchFreeBusyChunk(
+  chunkStartIso: string,
+  chunkEndIso: string,
+  cfg: ReturnType<typeof getResolvedConfig>,
+  token: string
 ): Promise<BusyInterval[]> {
-  const cfg = getResolvedConfig(opts);
-  const token = await getGoogleAccessToken(opts);
-
   const res = await cfg.fetchFn(`${GOOGLE_CALENDAR_API_BASE}/freeBusy`, {
     method: 'POST',
     headers: {
@@ -182,14 +192,18 @@ export async function fetchGoogleCalendarFreeBusy(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      timeMin: timeMinIso,
-      timeMax: timeMaxIso,
+      timeMin: chunkStartIso,
+      timeMax: chunkEndIso,
       timeZone: 'America/Mexico_City',
       items: cfg.calendarIds.map((id) => ({ id })),
     }),
     cache: 'no-store',
+    signal: AbortSignal.timeout(GOOGLE_FETCH_TIMEOUT_MS),
   });
 
+  if (res.status === 401) {
+    cachedAccessToken = null;
+  }
   if (!res.ok) {
     throw new Error(`Google Calendar FreeBusy request failed (${res.status}).`);
   }
@@ -205,10 +219,13 @@ export async function fetchGoogleCalendarFreeBusy(
   };
 
   const merged: BusyInterval[] = [];
-  const calendars = data.calendars ?? {};
+  const rawCalendars = data.calendars ?? {};
+  const lowerLookup = new Map(
+    Object.entries(rawCalendars).map(([k, v]) => [k.toLowerCase(), v])
+  );
 
   for (const calId of cfg.calendarIds) {
-    const entry = calendars[calId];
+    const entry = rawCalendars[calId] ?? lowerLookup.get(calId.toLowerCase());
     if (!entry) {
       throw new Error(`Google Calendar FreeBusy missing calendar ${calId}.`);
     }
@@ -227,6 +244,39 @@ export async function fetchGoogleCalendarFreeBusy(
   }
 
   return merged;
+}
+
+/**
+ * Fetches FreeBusy intervals across configured Google Calendars.
+ * Automatically chunks ranges >60 days to stay safely under Google's ~90-day limit.
+ */
+export async function fetchGoogleCalendarFreeBusy(
+  timeMinIso: string,
+  timeMaxIso: string,
+  opts?: GoogleCalendarRuntimeOptions
+): Promise<BusyInterval[]> {
+  const cfg = getResolvedConfig(opts);
+  const token = await getGoogleAccessToken(opts);
+
+  const startMs = new Date(timeMinIso).getTime();
+  const endMs = new Date(timeMaxIso).getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+    return [];
+  }
+
+  const chunks: Array<[string, string]> = [];
+  let cursor = startMs;
+  while (cursor < endMs) {
+    const next = Math.min(endMs, cursor + MAX_FREEBUSY_CHUNK_MS);
+    chunks.push([new Date(cursor).toISOString(), new Date(next).toISOString()]);
+    cursor = next;
+  }
+
+  const chunkResults = await Promise.all(
+    chunks.map(([cMin, cMax]) => fetchFreeBusyChunk(cMin, cMax, cfg, token))
+  );
+
+  return chunkResults.flat();
 }
 
 function formatCdmxDateTimeFromUtcMs(utcMs: number): string {
@@ -255,12 +305,15 @@ export function buildGoogleEventPayload(
   const durationMs = Math.max(30, appt.duration_minutes || 150) * 60_000;
   const endUtcMs = startUtcMs + durationMs;
 
-  const baseName = appt.breakdown_json.baseName ?? 'Servicio personalizado';
+  const baseName = appt.breakdown_json?.baseName ?? 'Servicio personalizado';
   const summary = `💅 #${appt.folio} | ${appt.client_name} — ${baseName}`;
 
+  const decors = Array.isArray(appt.breakdown_json?.decors)
+    ? appt.breakdown_json.decors
+    : [];
   const decorsText =
-    appt.breakdown_json.decors.length > 0
-      ? appt.breakdown_json.decors
+    decors.length > 0
+      ? decors
           .map((d) => `• ${d.count}x ${d.name} (+$${d.subtotal} MXN)`)
           .join('\n')
       : '• Esmaltado liso (sin extras)';
@@ -271,8 +324,8 @@ export function buildGoogleEventPayload(
     `FOLIO: #${appt.folio}`,
     '',
     `BASE: ${baseName}`,
-    `PUNTA: ${appt.breakdown_json.shapeName ?? 'Por confirmar'}`,
-    appt.breakdown_json.retiroName
+    `PUNTA: ${appt.breakdown_json?.shapeName ?? 'Por confirmar'}`,
+    appt.breakdown_json?.retiroName
       ? `RETIRO: ${appt.breakdown_json.retiroName}`
       : 'RETIRO: Ninguno',
     '',
@@ -285,8 +338,9 @@ export function buildGoogleEventPayload(
     `Saldo por cobrar en cita: $${appt.balance} MXN`,
   ];
 
-  if (appt.notes.trim()) {
-    lines.push('', `Notas: ${appt.notes.trim()}`);
+  const cleanNotes = (appt.notes ?? '').trim();
+  if (cleanNotes) {
+    lines.push('', `Notas: ${cleanNotes}`);
   }
 
   return {
@@ -324,9 +378,13 @@ export async function createGoogleCalendarEvent(
       },
       body: JSON.stringify(payload),
       cache: 'no-store',
+      signal: AbortSignal.timeout(GOOGLE_FETCH_TIMEOUT_MS),
     }
   );
 
+  if (res.status === 401) {
+    cachedAccessToken = null;
+  }
   if (!res.ok) {
     throw new Error(`Google Calendar event creation failed (${res.status}).`);
   }
@@ -342,22 +400,31 @@ export async function deleteGoogleCalendarEvent(
   eventId: string,
   opts?: GoogleCalendarRuntimeOptions
 ): Promise<void> {
+  const cleanEventId = eventId.trim();
+  if (!cleanEventId) {
+    return;
+  }
+
   const cfg = getResolvedConfig(opts);
   const token = await getGoogleAccessToken(opts);
 
   const res = await cfg.fetchFn(
     `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodeURIComponent(
       cfg.primaryCalendarId
-    )}/events/${encodeURIComponent(eventId)}`,
+    )}/events/${encodeURIComponent(cleanEventId)}`,
     {
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${token}`,
       },
       cache: 'no-store',
+      signal: AbortSignal.timeout(GOOGLE_FETCH_TIMEOUT_MS),
     }
   );
 
+  if (res.status === 401) {
+    cachedAccessToken = null;
+  }
   // 204 = deleted, 404/410 = already removed from Google Calendar
   if (res.ok || res.status === 204 || res.status === 404 || res.status === 410) {
     return;

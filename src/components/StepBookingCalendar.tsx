@@ -55,6 +55,7 @@ interface StepBookingCalendarProps {
   scheduleConfig?: StudioScheduleConfig;
   busyIntervals?: BusyInterval[];
   blockedRules?: BlockedRule[];
+  availabilityUnavailable?: boolean;
   depositAmount?: number;
   studioWhatsapp?: string;
   isAdmin?: boolean;
@@ -101,6 +102,7 @@ export function StepBookingCalendar({
   scheduleConfig = DEFAULT_SCHEDULE_CONFIG,
   busyIntervals = [],
   blockedRules = [],
+  availabilityUnavailable = false,
   depositAmount = FIXED_DEPOSIT_MXN,
   studioWhatsapp = STUDIO_WHATSAPP,
   isAdmin = false,
@@ -287,7 +289,14 @@ export function StepBookingCalendar({
           </div>
 
           {/* Calendar Day Cells */}
-          {!effectiveNow ? (
+          {availabilityUnavailable ? (
+            <div
+              role="alert"
+              className="py-8 px-4 rounded-xl border border-amber-500/40 bg-amber-950/30 text-center text-xs text-amber-200"
+            >
+              No se pudo verificar la agenda en tiempo real en este momento. Recarga la página en unos segundos para ver horarios disponibles.
+            </div>
+          ) : !effectiveNow ? (
             <div className="py-10 text-center text-xs text-slate-400 font-mono">
               Cargando calendario en tiempo real...
             </div>

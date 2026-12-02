@@ -176,6 +176,9 @@ export async function handleAdminCreateAppointment(
   },
   deps?: AdminApiDeps
 ) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'JSON inválido.' }, { status: 400 });
+  }
   const auth = await authorizeAdmin(deps);
   if (!auth.ok) return auth.response;
 
@@ -266,24 +269,33 @@ export async function handleAdminCreateAppointment(
   }
 
   if (status === 'confirmed' && gcal.isConfigured()) {
+    let createdEventId: string | null = null;
     try {
       const { eventId } = await gcal.createEvent(data as AppointmentRecord);
-      const { data: syncedRow } = await auth.db
+      createdEventId = eventId;
+      const { data: syncedRow, error: syncErr } = await auth.db
         .from('appointments')
         .update({ google_event_id: eventId })
         .eq('id', data.id)
         .select('*')
         .single();
-      return NextResponse.json(
-        { appointment: syncedRow ?? { ...data, google_event_id: eventId } },
-        { status: 201 }
-      );
+      if (syncErr || !syncedRow) {
+        throw new Error('Failed to store google_event_id.');
+      }
+      return NextResponse.json({ appointment: syncedRow }, { status: 201 });
     } catch {
+      if (createdEventId) {
+        try {
+          await gcal.deleteEvent(createdEventId);
+        } catch {
+          // Best-effort cleanup of orphan Google Calendar event
+        }
+      }
       await auth.db.from('appointments').delete().eq('id', data.id);
       return NextResponse.json(
         {
           error:
-            'No se pudo crear el evento en Google Calendar. No se guardó la cita para evitar desincronización.',
+            'No se pudo sincronizar el evento con Google Calendar. No se guardó la cita para evitar desincronización.',
         },
         { status: 503 }
       );
@@ -298,6 +310,9 @@ export async function handleAdminUpdateAppointment(
   body: { status?: AppointmentStatus; notes?: string },
   deps?: AdminApiDeps
 ) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'JSON inválido.' }, { status: 400 });
+  }
   const auth = await authorizeAdmin(deps);
   if (!auth.ok) return auth.response;
 
@@ -358,7 +373,10 @@ export async function handleAdminUpdateAppointment(
   const shouldCreateGoogleEvent =
     needsGoogleConfirmSync &&
     currentRow !== null &&
-    !(currentRow.status === 'confirmed' && currentRow.google_event_id);
+    !(
+      currentRow.google_event_id &&
+      (currentRow.status === 'confirmed' || currentRow.status === 'completed')
+    );
 
   if (shouldCreateGoogleEvent && currentRow) {
     const slotCheck = await checkGoogleSlotFree(
@@ -382,15 +400,18 @@ export async function handleAdminUpdateAppointment(
         { status: 503 }
       );
     }
+  }
+  if (patch.status === 'cancelled') {
     patch.google_event_id = null;
   }
 
-  const { data, error } = await auth.db
-    .from('appointments')
-    .update(patch)
-    .eq('id', id)
-    .select('*')
-    .single();
+  let updateQuery = auth.db.from('appointments').update(patch).eq('id', id);
+  if (shouldCreateGoogleEvent && currentRow) {
+    // Compare-and-set on prior status so concurrent confirm requests cannot both create Google events
+    updateQuery = updateQuery.eq('status', currentRow.status);
+  }
+
+  const { data, error } = await updateQuery.select('*').single();
 
   if (error || !data) {
     if (error?.code === '23505') {
@@ -399,6 +420,12 @@ export async function handleAdminUpdateAppointment(
           error:
             'Ese día y horario ya tiene otra cita confirmada. Libera o cancela la cita existente primero.',
         },
+        { status: 409 }
+      );
+    }
+    if (error?.code === 'PGRST116' && shouldCreateGoogleEvent) {
+      return NextResponse.json(
+        { error: 'La cita ya fue confirmada o modificada en otro dispositivo.' },
         { status: 409 }
       );
     }
@@ -413,18 +440,28 @@ export async function handleAdminUpdateAppointment(
   }
 
   if (shouldCreateGoogleEvent && currentRow) {
+    let createdEventId: string | null = null;
     try {
       const { eventId } = await gcal.createEvent(data as AppointmentRecord);
-      const { data: syncedRow } = await auth.db
+      createdEventId = eventId;
+      const { data: syncedRow, error: syncErr } = await auth.db
         .from('appointments')
         .update({ google_event_id: eventId })
         .eq('id', id)
         .select('*')
         .single();
-      return NextResponse.json({
-        appointment: syncedRow ?? { ...data, google_event_id: eventId },
-      });
+      if (syncErr || !syncedRow) {
+        throw new Error('Failed to store google_event_id.');
+      }
+      return NextResponse.json({ appointment: syncedRow });
     } catch {
+      if (createdEventId) {
+        try {
+          await gcal.deleteEvent(createdEventId);
+        } catch {
+          // Best-effort cleanup of orphan Google Calendar event
+        }
+      }
       await auth.db
         .from('appointments')
         .update({
@@ -435,7 +472,7 @@ export async function handleAdminUpdateAppointment(
       return NextResponse.json(
         {
           error:
-            'Falló la creación del evento en Google Calendar. Se revirtió la confirmación para evitar empalmes.',
+            'Falló la sincronización con Google Calendar. Se revirtió la confirmación para evitar empalmes.',
         },
         { status: 503 }
       );

@@ -149,6 +149,7 @@ export interface PublicStudioBootstrap {
   galleryPhotos: GalleryPhoto[];
   busyIntervals: BusyInterval[];
   blockedRules: BlockedRule[];
+  availabilityUnavailable?: boolean;
 }
 
 export interface LoadBootstrapOptions {
@@ -165,7 +166,6 @@ export async function loadPublicStudioBootstrap(
   const nowUtc = options?.nowUtc ?? new Date();
   const todayCdmx = getMexicoCityNow(nowUtc).dateStr;
   const windowStartMs = cdmxSlotStartUtcMs(todayCdmx, '00:00');
-  const windowEndMs = windowStartMs + 185 * 24 * 60 * 60 * 1000;
   const gcalFetcher =
     options && 'googleFreeBusyFetcher' in options
       ? options.googleFreeBusyFetcher
@@ -174,134 +174,119 @@ export async function loadPublicStudioBootstrap(
           fetchGoogleCalendarFreeBusy(minIso, maxIso)
       : null;
 
-  const gcalPromise: Promise<BusyInterval[]> = gcalFetcher
-    ? gcalFetcher(
-        new Date(windowStartMs).toISOString(),
-        new Date(windowEndMs).toISOString()
-      )
-    : Promise.resolve([]);
+  let servicesCatalog: Record<string, ServiceItem> = SERVICES_DATABASE;
+  let studioSettings: StudioSettings = DEFAULT_STUDIO_SETTINGS;
+  let galleryPhotos: GalleryPhoto[] = DEFAULT_GALLERY_PHOTOS;
+  let blockedRules: BlockedRule[] = [];
+  let dbBusy: BusyInterval[] = [];
+  let availabilityUnavailable = false;
 
-  if (!isSupabaseConfigured() || !isSupabaseAdminConfigured()) {
+  if (isSupabaseConfigured() && isSupabaseAdminConfigured()) {
     try {
-      const gcalBusy = await gcalPromise;
-      return {
-        servicesCatalog: SERVICES_DATABASE,
-        studioSettings: DEFAULT_STUDIO_SETTINGS,
-        galleryPhotos: DEFAULT_GALLERY_PHOTOS,
-        busyIntervals: gcalBusy,
-        blockedRules: [],
-      };
+      const supabase = createSupabaseServiceClient();
+
+      const [servicesRes, settingsRes, blockedRes, apptsRes, galleryRes] =
+        await Promise.all([
+          supabase
+            .from('services')
+            .select(
+              'code, step, category, sub_category, pricing_mode, name, price, unit, description, icon_key, sort_order, is_active'
+            )
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true }),
+          supabase
+            .from('studio_settings')
+            .select(
+              'working_days, time_slots, slot_duration_minutes, min_lead_hours, booking_horizon_days, deposit_amount, whatsapp_phone'
+            )
+            .eq('id', 1)
+            .maybeSingle(),
+          supabase
+            .from('blocked_dates')
+            .select('date, time_slot')
+            .gte('date', todayCdmx),
+          supabase
+            .from('appointments')
+            .select('appointment_date, time_slot, duration_minutes')
+            .eq('status', 'confirmed')
+            .gte('appointment_date', todayCdmx),
+          supabase
+            .from('gallery_photos')
+            .select('id, image_url, storage_path, caption, sort_order, is_visible')
+            .eq('is_visible', true)
+            .order('sort_order', { ascending: true }),
+        ]);
+
+      if (
+        servicesRes.error ||
+        settingsRes.error ||
+        blockedRes.error ||
+        apptsRes.error
+      ) {
+        throw new Error('Supabase availability query failed.');
+      }
+
+      if (servicesRes.data && servicesRes.data.length > 0) {
+        servicesCatalog = Object.fromEntries(
+          servicesRes.data.map((row) => [
+            row.code,
+            mapDbServiceRowToItem(row as DbServiceRow),
+          ])
+        );
+      }
+
+      studioSettings = mapDbSettingsRow(settingsRes.data ?? null);
+
+      blockedRules = (blockedRes.data ?? []).map((r) => ({
+        date: r.date,
+        timeSlot: r.time_slot ?? null,
+      }));
+
+      dbBusy = confirmedAppointmentsToBusyIntervals(apptsRes.data ?? []);
+
+      if (!galleryRes.error && galleryRes.data && galleryRes.data.length > 0) {
+        galleryPhotos = galleryRes.data.map((g) => ({
+          id: g.id,
+          imageUrl: g.image_url,
+          storagePath: g.storage_path,
+          caption: g.caption ?? '',
+          sortOrder: g.sort_order ?? 100,
+          isVisible: Boolean(g.is_visible),
+        }));
+      }
     } catch (err) {
       if (options?.throwOnDbError) {
         throw err;
       }
-      return {
-        servicesCatalog: SERVICES_DATABASE,
-        studioSettings: DEFAULT_STUDIO_SETTINGS,
-        galleryPhotos: DEFAULT_GALLERY_PHOTOS,
-        busyIntervals: [],
-        blockedRules: [],
-      };
+      availabilityUnavailable = true;
     }
   }
 
-  try {
-    const supabase = createSupabaseServiceClient();
-
-    const [servicesRes, settingsRes, blockedRes, apptsRes, galleryRes, gcalBusy] =
-      await Promise.all([
-        supabase
-          .from('services')
-          .select(
-            'code, step, category, sub_category, pricing_mode, name, price, unit, description, icon_key, sort_order, is_active'
-          )
-          .eq('is_active', true)
-          .order('sort_order', { ascending: true }),
-        supabase
-          .from('studio_settings')
-          .select(
-            'working_days, time_slots, slot_duration_minutes, min_lead_hours, booking_horizon_days, deposit_amount, whatsapp_phone'
-          )
-          .eq('id', 1)
-          .maybeSingle(),
-        supabase
-          .from('blocked_dates')
-          .select('date, time_slot')
-          .gte('date', todayCdmx),
-        supabase
-          .from('appointments')
-          .select('appointment_date, time_slot, duration_minutes')
-          .eq('status', 'confirmed')
-          .gte('appointment_date', todayCdmx),
-        supabase
-          .from('gallery_photos')
-          .select('id, image_url, storage_path, caption, sort_order, is_visible')
-          .eq('is_visible', true)
-          .order('sort_order', { ascending: true }),
-        gcalPromise,
-      ]);
-
-    if (
-      servicesRes.error ||
-      settingsRes.error ||
-      blockedRes.error ||
-      apptsRes.error
-    ) {
-      throw new Error('Supabase availability query failed.');
+  let gcalBusy: BusyInterval[] = [];
+  if (gcalFetcher) {
+    const horizonDays = Math.max(1, studioSettings.bookingHorizonDays || 60);
+    const windowEndMs = windowStartMs + (horizonDays + 2) * 24 * 60 * 60 * 1000;
+    try {
+      gcalBusy = await gcalFetcher(
+        new Date(windowStartMs).toISOString(),
+        new Date(windowEndMs).toISOString()
+      );
+    } catch (err) {
+      if (options?.throwOnDbError) {
+        throw err;
+      }
+      availabilityUnavailable = true;
     }
-
-    const servicesCatalog: Record<string, ServiceItem> =
-      servicesRes.data && servicesRes.data.length > 0
-        ? Object.fromEntries(
-            servicesRes.data.map((row) => [
-              row.code,
-              mapDbServiceRowToItem(row as DbServiceRow),
-            ])
-          )
-        : SERVICES_DATABASE;
-
-    const studioSettings = mapDbSettingsRow(settingsRes.data ?? null);
-
-    // Strip any PII fields explicitly: only date + optional timeSlot
-    const blockedRules: BlockedRule[] = (blockedRes.data ?? []).map((r) => ({
-      date: r.date,
-      timeSlot: r.time_slot ?? null,
-    }));
-
-    const dbBusy = confirmedAppointmentsToBusyIntervals(apptsRes.data ?? []);
-    const busyIntervals = [...dbBusy, ...gcalBusy];
-
-    const galleryPhotos: GalleryPhoto[] =
-      !galleryRes.error && galleryRes.data && galleryRes.data.length > 0
-        ? galleryRes.data.map((g) => ({
-            id: g.id,
-            imageUrl: g.image_url,
-            storagePath: g.storage_path,
-            caption: g.caption ?? '',
-            sortOrder: g.sort_order ?? 100,
-            isVisible: Boolean(g.is_visible),
-          }))
-        : DEFAULT_GALLERY_PHOTOS;
-
-    return {
-      servicesCatalog,
-      studioSettings,
-      galleryPhotos,
-      busyIntervals,
-      blockedRules,
-    };
-  } catch (err) {
-    if (options?.throwOnDbError) {
-      throw err;
-    }
-    return {
-      servicesCatalog: SERVICES_DATABASE,
-      studioSettings: DEFAULT_STUDIO_SETTINGS,
-      galleryPhotos: DEFAULT_GALLERY_PHOTOS,
-      busyIntervals: [],
-      blockedRules: [],
-    };
   }
+
+  return {
+    servicesCatalog,
+    studioSettings,
+    galleryPhotos,
+    busyIntervals: [...dbBusy, ...gcalBusy],
+    blockedRules,
+    availabilityUnavailable,
+  };
 }
 
 export interface AvailabilityHandlerDeps {
@@ -357,6 +342,7 @@ export async function handleGetAvailability(
     } else {
       const bootstrap = await loadPublicStudioBootstrap({
         throwOnDbError: true,
+        nowUtc,
       });
       settings = bootstrap.studioSettings;
       blockedRules = bootstrap.blockedRules;
@@ -464,6 +450,7 @@ export async function handlePostAppointment(
     } else {
       const bootstrap = await loadPublicStudioBootstrap({
         throwOnDbError: true,
+        nowUtc,
       });
       catalog = bootstrap.servicesCatalog;
       settings = bootstrap.studioSettings;

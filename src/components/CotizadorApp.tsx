@@ -65,6 +65,7 @@ interface CotizadorAppProps {
   galleryPhotos?: GalleryPhoto[];
   initialBusyIntervals?: BusyInterval[];
   initialBlockedRules?: BlockedRule[];
+  availabilityUnavailable?: boolean;
   initialIsAdmin?: boolean;
   adminEmail?: string | null;
   persistAppointments?: boolean;
@@ -97,6 +98,7 @@ export function CotizadorApp({
   galleryPhotos,
   initialBusyIntervals = [],
   initialBlockedRules = [],
+  availabilityUnavailable = false,
   initialIsAdmin = false,
   adminEmail = null,
   persistAppointments = false,
@@ -538,6 +540,7 @@ export function CotizadorApp({
           scheduleConfig={effectiveSchedule}
           busyIntervals={initialBusyIntervals}
           blockedRules={initialBlockedRules}
+          availabilityUnavailable={availabilityUnavailable}
           depositAmount={depositAmount}
           studioWhatsapp={studioWhatsapp}
           isAdmin={isAdmin}

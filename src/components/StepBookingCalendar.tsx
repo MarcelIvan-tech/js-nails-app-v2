@@ -40,6 +40,10 @@ import {
 } from './AdminPngExporter';
 import { ServiceIcon } from './ServiceIcon';
 
+export type BookingFeedback =
+  | { type: 'error'; message: string }
+  | { type: 'success'; folio: string | null; whatsappUrl: string };
+
 interface StepBookingCalendarProps {
   selectedDate: string | null;
   selectedTime: string | null;
@@ -55,6 +59,7 @@ interface StepBookingCalendarProps {
   studioWhatsapp?: string;
   isAdmin?: boolean;
   isSubmitting?: boolean;
+  bookingFeedback?: BookingFeedback | null;
   onToast?: (msg: string) => void;
   nowUtc: Date | null;
   nameInputRef: React.RefObject<HTMLInputElement | null>;
@@ -100,6 +105,7 @@ export function StepBookingCalendar({
   studioWhatsapp = STUDIO_WHATSAPP,
   isAdmin = false,
   isSubmitting = false,
+  bookingFeedback = null,
   onToast,
   nowUtc,
   nameInputRef,
@@ -685,6 +691,39 @@ export function StepBookingCalendar({
             {isSubmitting ? 'Registrando folio...' : 'Enviar cotización a WhatsApp'}
           </span>
         </button>
+
+        {bookingFeedback?.type === 'error' && (
+          <div
+            data-testid="booking-feedback-error"
+            role="alert"
+            className="w-full max-w-md rounded-2xl bg-rose-950/60 border border-rose-500/50 px-4 py-3 text-xs text-rose-200 text-center"
+          >
+            {bookingFeedback.message}
+          </div>
+        )}
+
+        {bookingFeedback?.type === 'success' && (
+          <div
+            data-testid="booking-feedback-success"
+            role="status"
+            className="w-full max-w-md rounded-2xl bg-emerald-950/45 border border-emerald-500/45 px-4 py-3 text-xs text-emerald-100 flex flex-col items-center gap-2 text-center"
+          >
+            <span>
+              {bookingFeedback.folio
+                ? `Solicitud #${bookingFeedback.folio} guardada. Si no se abrió automáticamente, pulsa el botón:`
+                : 'Tu cotización está lista. Si no se abrió automáticamente, pulsa el botón:'}
+            </span>
+            <a
+              href={bookingFeedback.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs inline-flex items-center gap-1.5"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Abrir WhatsApp ahora</span>
+            </a>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           {isAdmin && (

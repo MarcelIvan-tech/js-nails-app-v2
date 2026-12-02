@@ -152,10 +152,19 @@ describe('Admin Session UI, Admin-only HD PNG Exports & Booking Persistence', ()
     const text = new URL(url).searchParams.get('text') || '';
     expect(text).toContain('#JSN-042');
 
-    // Second submission receives 409 conflict -> should NOT open WhatsApp again
+    // Renders inline fallback button so blocked popups never leave the user stuck
+    const fallbackLink = screen.getByRole('link', {
+      name: /Abrir WhatsApp ahora/i,
+    });
+    expect(fallbackLink).toHaveAttribute('href', url);
+
+    // Second submission receives 409 conflict -> should NOT open WhatsApp again and shows inline error
     await user.click(screen.getByTestId('btn-whatsapp-send'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('booking-feedback-error')).toHaveTextContent(
+      /Ese horario ya fue ocupado/i
+    );
 
     vi.unstubAllGlobals();
   });

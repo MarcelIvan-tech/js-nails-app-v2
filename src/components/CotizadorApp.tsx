@@ -49,7 +49,10 @@ import { GothicFrame } from './GothicFrame';
 import { MobileFloatingBar } from './MobileFloatingBar';
 import { SocialShowcase } from './SocialShowcase';
 import { StepBaseService } from './StepBaseService';
-import { StepBookingCalendar } from './StepBookingCalendar';
+import {
+  StepBookingCalendar,
+  type BookingFeedback,
+} from './StepBookingCalendar';
 import { StepDecorations } from './StepDecorations';
 import { StepRetiro } from './StepRetiro';
 import { StepShapeSelector } from './StepShapeSelector';
@@ -105,6 +108,8 @@ export function CotizadorApp({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(initialIsAdmin);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [bookingFeedback, setBookingFeedback] =
+    useState<BookingFeedback | null>(null);
 
   const effectiveSchedule: StudioScheduleConfig =
     studioSettings ?? scheduleConfig ?? DEFAULT_SCHEDULE_CONFIG;
@@ -290,9 +295,12 @@ export function CotizadorApp({
   };
 
   const handleSendWhatsApp = async () => {
+    setBookingFeedback(null);
+
     if (!validation.isValid) {
       setDrawerOpen(false);
       setShowValidationErrors(true);
+      setBookingFeedback({ type: 'error', message: validation.errorMsg });
       triggerToast(validation.errorMsg);
 
       if (validation.firstErrorField === 'base') {
@@ -344,9 +352,10 @@ export function CotizadorApp({
           appointment?: { folio?: string | null };
         };
         if (!res.ok) {
-          triggerToast(
-            data.error || 'Ese horario ya no está disponible. Elige otro.'
-          );
+          const errMessage =
+            data.error || 'No se pudo registrar tu solicitud. Intenta de nuevo.';
+          setBookingFeedback({ type: 'error', message: errMessage });
+          triggerToast(errMessage);
           if (res.status === 409) {
             router.refresh();
           }
@@ -374,7 +383,22 @@ export function CotizadorApp({
       }
     );
     const url = buildWhatsAppUrl(message, studioWhatsapp);
-    window.open(url, '_blank', 'noopener,noreferrer');
+    setBookingFeedback({
+      type: 'success',
+      folio: createdFolio,
+      whatsappUrl: url,
+    });
+
+    const popup = window.open(url, '_blank');
+    if (popup) {
+      popup.opener = null;
+    } else if (
+      typeof navigator !== 'undefined' &&
+      !/jsdom/i.test(navigator.userAgent)
+    ) {
+      window.location.assign(url);
+    }
+
     triggerToast(
       createdFolio
         ? `Solicitud #${createdFolio} registrada. Abriendo WhatsApp...`
@@ -405,6 +429,7 @@ export function CotizadorApp({
   const handleReset = () => {
     dispatch({ type: 'RESET_ALL' });
     setShowValidationErrors(false);
+    setBookingFeedback(null);
     setDrawerOpen(false);
     triggerToast('Cotizador reiniciado a $0 MXN');
   };
@@ -517,6 +542,7 @@ export function CotizadorApp({
           studioWhatsapp={studioWhatsapp}
           isAdmin={isAdmin}
           isSubmitting={isSubmitting}
+          bookingFeedback={bookingFeedback}
           onToast={triggerToast}
           nowUtc={effectiveNow}
           nameInputRef={nameInputRef}

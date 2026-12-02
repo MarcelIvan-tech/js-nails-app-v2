@@ -2,10 +2,12 @@
 
 import React, { useEffect } from 'react';
 import { MessageCircle, Receipt, X } from 'lucide-react';
-import type { QuoteSummary } from '@/lib/types';
+import type { BookingSlotSelection, QuoteSummary } from '@/lib/types';
 
 interface MobileFloatingBarProps {
   summary: QuoteSummary;
+  depositAmount?: number;
+  selectedSlot?: BookingSlotSelection | null;
   drawerOpen: boolean;
   onOpenDrawer: () => void;
   onCloseDrawer: () => void;
@@ -14,6 +16,8 @@ interface MobileFloatingBarProps {
 
 export function MobileFloatingBar({
   summary,
+  depositAmount = 50,
+  selectedSlot = null,
   drawerOpen,
   onOpenDrawer,
   onCloseDrawer,
@@ -37,7 +41,7 @@ export function MobileFloatingBar({
         <div className="max-w-md mx-auto flex items-center justify-between gap-3">
           <div>
             <div className="text-[10px] uppercase font-semibold text-slate-400 font-mono">
-              Total Estimado <span className="text-lilac-300">• Ant. fijo $50</span>
+              Total Estimado <span className="text-lilac-300">• Ant. fijo ${depositAmount}</span>
             </div>
             <div className="flex items-baseline gap-2">
               <span
@@ -114,6 +118,14 @@ export function MobileFloatingBar({
           </div>
 
           <div className="space-y-2.5 text-xs">
+            <div className="flex justify-between text-slate-300 pb-2 border-b border-slate-800">
+              <span>Fecha y Horario:</span>
+              <span className="font-mono font-semibold text-lilac-200">
+                {selectedSlot
+                  ? `${selectedSlot.date} • ${selectedSlot.label}`
+                  : 'Por seleccionar'}
+              </span>
+            </div>
             <div className="flex justify-between text-slate-300 pb-2 border-b border-slate-800">
               <span>Servicio Base:</span>
               <span className="font-bold text-white">

@@ -3,18 +3,29 @@
 import React from 'react';
 import { CheckCircle2, Circle } from 'lucide-react';
 import { RETIRO_SERVICE_IDS, SERVICES_DATABASE } from '@/lib/catalog';
+import type { ServiceItem } from '@/lib/types';
 import { CoffinCard } from './CoffinCard';
 import { ServiceIcon } from './ServiceIcon';
 
 interface StepRetiroProps {
   selectedRetiroId: string;
+  catalog?: Record<string, ServiceItem>;
   onSelectRetiro: (retiroId: string, e: React.MouseEvent<HTMLElement>) => void;
 }
 
 export function StepRetiro({
   selectedRetiroId,
+  catalog = SERVICES_DATABASE,
   onSelectRetiro,
 }: StepRetiroProps) {
+  const retiroItems = Object.values(catalog).filter(
+    (s) => s.step === 'retiro' && s.isActive !== false
+  );
+  const displayItems =
+    retiroItems.length > 0
+      ? retiroItems
+      : RETIRO_SERVICE_IDS.map((id) => SERVICES_DATABASE[id]);
+
   return (
     <section
       id="section-retiro"
@@ -37,8 +48,8 @@ export function StepRetiro({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mx-auto">
-        {RETIRO_SERVICE_IDS.map((id) => {
-          const item = SERVICES_DATABASE[id];
+        {displayItems.map((item) => {
+          const id = item.id;
           const isActive = selectedRetiroId === id;
           return (
             <CoffinCard

@@ -2,7 +2,9 @@
 
 import React from 'react';
 import Image from 'next/image';
-import { ExternalLink, MapPin, Share2 } from 'lucide-react';
+import Link from 'next/link';
+import { ExternalLink, Lock, MapPin, Share2 } from 'lucide-react';
+import type { GalleryPhoto } from '@/lib/types';
 
 function InstagramMark({ className = 'w-5 h-5' }: { className?: string }) {
   return (
@@ -23,12 +25,42 @@ function InstagramMark({ className = 'w-5 h-5' }: { className?: string }) {
   );
 }
 
-const INSTAGRAM_POSTS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const DEFAULT_POSTS: GalleryPhoto[] = Array.from({ length: 9 }, (_, i) => ({
+  id: `default-${i + 1}`,
+  imageUrl: `/assets/instagram/post-${i + 1}.webp`,
+  storagePath: null,
+  caption: `Trabajo JS Nails ${i + 1}`,
+  sortOrder: i + 1,
+  isVisible: true,
+}));
+
 const INSTAGRAM_URL =
   'https://www.instagram.com/_j.s_nails_?stkn=OXhpdjAzeTRpZmo3';
 const FACEBOOK_URL = 'https://www.facebook.com/share/19QGrfbAjf/';
 
-export function SocialShowcase() {
+function formatDisplayPhone(waDigits: string): string {
+  const digits = waDigits.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('52')) {
+    const local = digits.slice(2);
+    return `+52 ${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}`;
+  }
+  return `+${digits || '52 271 104 5293'}`;
+}
+
+export function SocialShowcase({
+  galleryPhotos = DEFAULT_POSTS,
+  whatsappPhone = '522711045293',
+  depositAmount = 50,
+  isAdmin = false,
+}: {
+  galleryPhotos?: GalleryPhoto[];
+  whatsappPhone?: string;
+  depositAmount?: number;
+  isAdmin?: boolean;
+}) {
+  const visiblePhotos = galleryPhotos.filter((p) => p.isVisible);
+  const displayPhotos = visiblePhotos.length > 0 ? visiblePhotos : DEFAULT_POSTS;
+
   return (
     <div className="space-y-6">
       {/* Instagram Showcase */}
@@ -81,17 +113,17 @@ export function SocialShowcase() {
         </div>
 
         <div className="grid grid-cols-3 gap-2 sm:gap-3 mt-5">
-          {INSTAGRAM_POSTS.map((num) => (
+          {displayPhotos.map((photo) => (
             <a
-              key={num}
+              key={photo.id}
               href={INSTAGRAM_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="group relative aspect-square rounded-2xl overflow-hidden border border-lilac-500/20 bg-goth-900"
             >
               <Image
-                src={`/assets/instagram/post-${num}.webp`}
-                alt={`Trabajo JS Nails ${num}`}
+                src={photo.imageUrl}
+                alt={photo.caption || 'Trabajo JS Nails'}
                 width={320}
                 height={320}
                 className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -125,16 +157,27 @@ export function SocialShowcase() {
       </section>
 
       {/* Footer (Without 'Studio') */}
-      <footer className="pt-4 pb-6 text-center text-xs text-slate-400 space-y-1">
+      <footer className="pt-4 pb-6 text-center text-xs text-slate-400 space-y-2">
         <div className="font-luxury text-slate-200 tracking-wider">
           JS NAILS ♰ THE BLACK PARADE ATELIER
         </div>
         <p>
-          Manicura combinada rusa/híbrida incluida • Atención previa cita • Anticipo fijo $50 MXN
+          Manicura combinada rusa/híbrida incluida • Atención previa cita • Anticipo fijo ${depositAmount} MXN
         </p>
         <p className="text-[11px] text-slate-500 font-mono">
-          WhatsApp oficial: +52 271 104 5293
+          WhatsApp oficial: {formatDisplayPhone(whatsappPhone)}
         </p>
+        {!isAdmin && (
+          <div className="pt-2">
+            <Link
+              href="/admin/login"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-goth-900/75 hover:bg-goth-850 border border-slate-800 hover:border-lilac-500/40 text-[11px] text-slate-400 hover:text-lilac-200 transition-colors"
+            >
+              <Lock className="w-3 h-3 text-lilac-300" />
+              <span>Iniciar sesión</span>
+            </Link>
+          </div>
+        )}
       </footer>
     </div>
   );

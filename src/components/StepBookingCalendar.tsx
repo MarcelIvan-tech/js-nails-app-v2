@@ -21,15 +21,23 @@ import {
 import {
   computeMonthAvailability,
   DEFAULT_SCHEDULE_CONFIG,
+  formatTimeLabel,
   getMexicoCityNow,
 } from '@/lib/availability';
+import { FIXED_DEPOSIT_MXN, STUDIO_WHATSAPP } from '@/lib/catalog';
+import { getWeekDaysWindow } from '@/lib/png-export';
 import type {
   BlockedRule,
+  BookingSlotSelection,
   BusyInterval,
   QuoteSummary,
   StudioScheduleConfig,
   ValidationResult,
 } from '@/lib/types';
+import {
+  AdminCalendarPngControls,
+  AdminTicketPngButton,
+} from './AdminPngExporter';
 import { ServiceIcon } from './ServiceIcon';
 
 interface StepBookingCalendarProps {
@@ -43,6 +51,11 @@ interface StepBookingCalendarProps {
   scheduleConfig?: StudioScheduleConfig;
   busyIntervals?: BusyInterval[];
   blockedRules?: BlockedRule[];
+  depositAmount?: number;
+  studioWhatsapp?: string;
+  isAdmin?: boolean;
+  isSubmitting?: boolean;
+  onToast?: (msg: string) => void;
   nowUtc: Date | null;
   nameInputRef: React.RefObject<HTMLInputElement | null>;
   phoneInputRef: React.RefObject<HTMLInputElement | null>;
@@ -83,6 +96,11 @@ export function StepBookingCalendar({
   scheduleConfig = DEFAULT_SCHEDULE_CONFIG,
   busyIntervals = [],
   blockedRules = [],
+  depositAmount = FIXED_DEPOSIT_MXN,
+  studioWhatsapp = STUDIO_WHATSAPP,
+  isAdmin = false,
+  isSubmitting = false,
+  onToast,
   nowUtc,
   nameInputRef,
   phoneInputRef,
@@ -105,12 +123,49 @@ export function StepBookingCalendar({
   }, [effectiveNow]);
 
   const { viewYear, viewMonth0 } = useMemo(() => {
-    if (!baseYearMonth) return { viewYear: 2026, month0: 11, viewMonth0: 11 };
+    if (!baseYearMonth) return { viewYear: 2026, viewMonth0: 11 };
     const totalMonths = baseYearMonth.year * 12 + baseYearMonth.month0 + monthOffset;
     const y = Math.floor(totalMonths / 12);
     const m0 = totalMonths % 12;
     return { viewYear: y, viewMonth0: m0 };
   }, [baseYearMonth, monthOffset]);
+
+  const maxMonthOffset = Math.max(
+    1,
+    Math.ceil(scheduleConfig.bookingHorizonDays / 28)
+  );
+
+  const weekDaysForPng = useMemo(() => {
+    if (!isAdmin || !effectiveNow) return [];
+    return getWeekDaysWindow(
+      selectedDate,
+      scheduleConfig,
+      busyIntervals,
+      blockedRules,
+      effectiveNow
+    );
+  }, [
+    isAdmin,
+    effectiveNow,
+    selectedDate,
+    scheduleConfig,
+    busyIntervals,
+    blockedRules,
+  ]);
+
+  const durationHoursLabel = useMemo(() => {
+    const hrs = scheduleConfig.slotDurationMinutes / 60;
+    return Number.isInteger(hrs) ? `${hrs} hrs` : `${hrs.toFixed(1)} hrs`;
+  }, [scheduleConfig.slotDurationMinutes]);
+
+  const selectedSlotObj: BookingSlotSelection | null =
+    selectedDate && selectedTime
+      ? {
+          date: selectedDate,
+          time: selectedTime,
+          label: formatTimeLabel(selectedTime),
+        }
+      : null;
 
   const monthDays = useMemo(() => {
     if (!effectiveNow) return [];
@@ -145,7 +200,7 @@ export function StepBookingCalendar({
   };
 
   const handleNextMonth = () => {
-    setMonthOffset((prev) => Math.min(3, prev + 1));
+    setMonthOffset((prev) => Math.min(maxMonthOffset, prev + 1));
   };
 
   return (
@@ -195,16 +250,18 @@ export function StepBookingCalendar({
               <button
                 type="button"
                 aria-label="Mes anterior"
+                disabled={monthOffset <= 0}
                 onClick={handlePrevMonth}
-                className="w-8 h-8 rounded-xl bg-goth-850 hover:bg-lilac-600/30 border border-slate-700 text-slate-200 flex items-center justify-center transition-[background-color] duration-150 cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-goth-850 hover:bg-lilac-600/30 border border-slate-700 text-slate-200 flex items-center justify-center transition-[background-color,opacity] duration-150 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 aria-label="Mes siguiente"
+                disabled={monthOffset >= maxMonthOffset}
                 onClick={handleNextMonth}
-                className="w-8 h-8 rounded-xl bg-goth-850 hover:bg-lilac-600/30 border border-slate-700 text-slate-200 flex items-center justify-center transition-[background-color] duration-150 cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-goth-850 hover:bg-lilac-600/30 border border-slate-700 text-slate-200 flex items-center justify-center transition-[background-color,opacity] duration-150 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -274,10 +331,10 @@ export function StepBookingCalendar({
                 <Clock className="w-3.5 h-3.5 text-lilac-300" />
                 {selectedDayObj
                   ? `Horarios para el ${selectedDayObj.date}:`
-                  : 'Selecciona un día habilitado (Lun a Vie) para ver horarios:'}
+                  : 'Selecciona un día habilitado para ver horarios:'}
               </span>
               <span className="text-[10px] font-mono text-slate-400">
-                Bloques de 2.5 hrs
+                Bloques de {durationHoursLabel}
               </span>
             </div>
 
@@ -326,8 +383,20 @@ export function StepBookingCalendar({
               </div>
             ) : (
               <div className="rounded-xl border border-dashed border-slate-700/80 bg-goth-950/50 py-3 px-4 text-center text-xs text-slate-400">
-                Los horarios disponibles (10:00 AM, 1:00 PM, 5:00 PM) aparecerán al tocar una fecha.
+                Los horarios disponibles aparecerán al tocar una fecha habilitada.
               </div>
+            )}
+
+            {isAdmin && effectiveNow && (
+              <AdminCalendarPngControls
+                weekDays={weekDaysForPng}
+                monthTitle={`${MONTH_NAMES[viewMonth0]} ${viewYear}`}
+                monthDays={monthDays}
+                slotDurationMinutes={scheduleConfig.slotDurationMinutes}
+                depositAmount={depositAmount}
+                studioWhatsapp={studioWhatsapp}
+                onToast={onToast}
+              />
             )}
           </div>
         </div>
@@ -395,7 +464,7 @@ export function StepBookingCalendar({
               <ShieldCheck className="w-4 h-4 text-lilac-300 flex-shrink-0 mt-0.5" />
               <span>
                 Tu cita queda reservada oficialmente hasta confirmar el anticipo reglamentario de{' '}
-                <strong className="text-white">$50 MXN</strong>.
+                <strong className="text-white">${depositAmount} MXN</strong>.
               </span>
             </div>
           </div>
@@ -453,9 +522,11 @@ export function StepBookingCalendar({
                         {summary.baseItem.name}
                       </span>
                     </div>
-                    <p className="text-[10px] text-slate-400 truncate">
-                      Incluye manicura combinada rusa/híbrida
-                    </p>
+                    {summary.baseItem.step !== 'base_presson' && (
+                      <p className="text-[10px] text-slate-400 truncate">
+                        Incluye manicura combinada rusa/híbrida
+                      </p>
+                    )}
                   </div>
                 </div>
                 <span className="font-mono font-bold text-white text-xs whitespace-nowrap tabular-nums">
@@ -468,6 +539,19 @@ export function StepBookingCalendar({
                 <span className="font-mono">$0 MXN</span>
               </div>
             )}
+
+            {/* Selected Date & Slot Chip */}
+            <div className="rounded-xl p-2.5 bg-goth-850/65 border border-lilac-500/25 flex items-center justify-between text-xs">
+              <span className="text-slate-300 flex items-center gap-1.5">
+                <CalendarDays className="w-3.5 h-3.5 text-lilac-300" />
+                Fecha y horario:
+              </span>
+              <span className="font-mono font-semibold text-lilac-200 text-[11px]">
+                {selectedSlotObj
+                  ? `${selectedSlotObj.date} • ${selectedSlotObj.label}`
+                  : 'Por seleccionar'}
+              </span>
+            </div>
 
             {/* Shape */}
             <div className="rounded-xl p-2.5 bg-goth-850/65 border border-slate-800 flex items-center justify-between text-xs">
@@ -570,7 +654,7 @@ export function StepBookingCalendar({
             </div>
             <p className="text-[11px] text-slate-300 leading-tight">
               Para apartar tu espacio oficial en agenda se requiere un anticipo reglamentario de{' '}
-              <strong className="text-white">$50 pesos</strong>.
+              <strong className="text-white">${depositAmount} pesos</strong>.
             </p>
             <div className="flex items-center justify-between text-xs pt-2 border-t border-lilac-900/60">
               <span className="text-slate-300">Saldo a liquidar en tu cita:</span>
@@ -590,16 +674,30 @@ export function StepBookingCalendar({
         <button
           type="button"
           data-testid="btn-whatsapp-send"
+          disabled={isSubmitting}
           onClick={onSendWhatsApp}
-          className={`w-full sm:w-auto sm:min-w-[340px] py-3.5 px-8 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs sm:text-sm tracking-wide shadow-lg flex items-center justify-center gap-2.5 transition-[opacity,transform] duration-150 active:scale-95 cursor-pointer ${
+          className={`w-full sm:w-auto sm:min-w-[340px] py-3.5 px-8 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs sm:text-sm tracking-wide shadow-lg flex items-center justify-center gap-2.5 transition-[opacity,transform] duration-150 active:scale-95 cursor-pointer disabled:opacity-60 ${
             validation.isValid ? 'opacity-100' : 'opacity-75'
           }`}
         >
           <MessageCircle className="w-5 h-5" />
-          <span>Enviar cotización a WhatsApp</span>
+          <span>
+            {isSubmitting ? 'Registrando folio...' : 'Enviar cotización a WhatsApp'}
+          </span>
         </button>
 
         <div className="flex flex-wrap items-center justify-center gap-2.5">
+          {isAdmin && (
+            <AdminTicketPngButton
+              summary={summary}
+              clientName={clientName}
+              selectedSlot={selectedSlotObj}
+              depositCap={depositAmount}
+              studioWhatsapp={studioWhatsapp}
+              onToast={onToast}
+            />
+          )}
+
           <button
             type="button"
             onClick={onCopySummary}

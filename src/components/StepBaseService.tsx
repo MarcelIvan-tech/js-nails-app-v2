@@ -21,7 +21,7 @@ import {
   getExtensionServiceId,
 } from '@/lib/catalog';
 import type { ExtensionCategory } from '@/lib/quote-reducer';
-import type { BaseCategory, ShapeId } from '@/lib/types';
+import type { BaseCategory, ServiceItem, ShapeId } from '@/lib/types';
 import { CoffinCard } from './CoffinCard';
 
 interface StepBaseServiceProps {
@@ -29,6 +29,7 @@ interface StepBaseServiceProps {
   selectedBaseId: string | null;
   selectedShape: ShapeId | null;
   categoryLengths: Record<ExtensionCategory, number>;
+  catalog?: Record<string, ServiceItem>;
   onSwitchTab: (tab: BaseCategory) => void;
   onToggleBaseService: (
     serviceId: string,
@@ -72,13 +73,26 @@ export function StepBaseService({
   selectedBaseId,
   selectedShape,
   categoryLengths,
+  catalog = SERVICES_DATABASE,
   onSwitchTab,
   onToggleBaseService,
   onAdjustExtensionLength,
 }: StepBaseServiceProps) {
-  const activeBaseItem = selectedBaseId
-    ? SERVICES_DATABASE[selectedBaseId] ?? null
-    : null;
+  const activeBaseItem = selectedBaseId ? catalog[selectedBaseId] ?? null : null;
+  const naturalItems = Object.values(catalog).filter(
+    (s) => s.step === 'base_natural' && s.isActive !== false
+  );
+  const displayNaturalItems =
+    naturalItems.length > 0
+      ? naturalItems
+      : NATURAL_SERVICE_IDS.map((id) => SERVICES_DATABASE[id]);
+  const pressonItems = Object.values(catalog).filter(
+    (s) => s.step === 'base_presson' && s.isActive !== false
+  );
+  const displayPressonItems =
+    pressonItems.length > 0
+      ? pressonItems
+      : PRESSON_SERVICE_IDS.map((id) => SERVICES_DATABASE[id]);
   const shapeLabel = selectedShape
     ? SHAPES_DATABASE[selectedShape].shortName
     : 'Almendra';
@@ -157,8 +171,8 @@ export function StepBaseService({
       {/* Uña Natural Grid */}
       {activeTab === 'natural' && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mx-auto">
-          {NATURAL_SERVICE_IDS.map((id) => {
-            const item = SERVICES_DATABASE[id];
+          {displayNaturalItems.map((item) => {
+            const id = item.id;
             const isActive = selectedBaseId === id;
             return (
               <CoffinCard
@@ -207,7 +221,7 @@ export function StepBaseService({
         const cfg = EXTENSION_CATEGORY_CONFIGS[cat];
         const currentLength = categoryLengths[cat] || 1;
         const serviceId = getExtensionServiceId(cat, currentLength);
-        const item = SERVICES_DATABASE[serviceId];
+        const item = catalog[serviceId] ?? SERVICES_DATABASE[serviceId];
         const isActive = selectedBaseId === serviceId;
         const nailScale = 0.36 + (currentLength / 8) * 0.64;
         const pathD = getNailPathForShape(selectedShape);
@@ -365,8 +379,8 @@ export function StepBaseService({
       {/* Press On Kits Grid */}
       {activeTab === 'presson' && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mx-auto">
-          {PRESSON_SERVICE_IDS.map((id) => {
-            const item = SERVICES_DATABASE[id];
+          {displayPressonItems.map((item) => {
+            const id = item.id;
             const isActive = selectedBaseId === id;
             return (
               <CoffinCard

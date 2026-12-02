@@ -3,13 +3,14 @@
 import React from 'react';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import { DECOR_SERVICE_IDS, SERVICES_DATABASE } from '@/lib/catalog';
-import type { DecorFilterCategory } from '@/lib/types';
+import type { DecorFilterCategory, ServiceItem } from '@/lib/types';
 import { CoffinCard } from './CoffinCard';
 import { ServiceIcon } from './ServiceIcon';
 
 interface StepDecorationsProps {
   decorations: Record<string, number>;
   activeFilter: DecorFilterCategory;
+  catalog?: Record<string, ServiceItem>;
   onSetFilter: (filter: DecorFilterCategory) => void;
   onChangeDecorCount: (
     decorId: string,
@@ -19,25 +20,34 @@ interface StepDecorationsProps {
   onClearDecorations: () => void;
 }
 
-const FILTERS: { id: DecorFilterCategory; label: string }[] = [
-  { id: 'all', label: 'Todos (21)' },
-  { id: 'efectos', label: 'Efectos' },
-  { id: 'charms', label: 'Charms & Pedrería' },
-  { id: 'stickers', label: 'Stickers' },
-  { id: 'relieve', label: 'Relieve 3D' },
-  { id: 'art', label: 'Hand-Painted' },
-];
-
 export function StepDecorations({
   decorations,
   activeFilter,
+  catalog = SERVICES_DATABASE,
   onSetFilter,
   onChangeDecorCount,
   onClearDecorations,
 }: StepDecorationsProps) {
-  const visibleIds = DECOR_SERVICE_IDS.filter((id) => {
+  const allDecorItems = Object.values(catalog).filter(
+    (s) => s.step === 'decor' && s.isActive !== false
+  );
+  const displayPool =
+    allDecorItems.length > 0
+      ? allDecorItems
+      : DECOR_SERVICE_IDS.map((id) => SERVICES_DATABASE[id]);
+
+  const filters: { id: DecorFilterCategory; label: string }[] = [
+    { id: 'all', label: `Todos (${displayPool.length})` },
+    { id: 'efectos', label: 'Efectos' },
+    { id: 'charms', label: 'Charms & Pedrería' },
+    { id: 'stickers', label: 'Stickers' },
+    { id: 'relieve', label: 'Relieve 3D' },
+    { id: 'art', label: 'Hand-Painted' },
+  ];
+
+  const visibleItems = displayPool.filter((item) => {
     if (activeFilter === 'all') return true;
-    return SERVICES_DATABASE[id].catType === activeFilter;
+    return item.catType === activeFilter;
   });
 
   const hasAnyDecor = Object.values(decorations).some((c) => c > 0);
@@ -78,7 +88,7 @@ export function StepDecorations({
 
       {/* Category Filter Pills */}
       <div className="flex flex-wrap gap-2 mb-5">
-        {FILTERS.map((f) => {
+        {filters.map((f) => {
           const isSelected = activeFilter === f.id;
           return (
             <button
@@ -99,8 +109,8 @@ export function StepDecorations({
 
       {/* 21 Coffin Cards Grid (full titles up to 3 lines, no ellipsis clipping) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-        {visibleIds.map((id) => {
-          const item = SERVICES_DATABASE[id];
+        {visibleItems.map((item) => {
+          const id = item.id;
           const count = decorations[id] || 0;
           const subtotal = count * item.price;
           const isActive = count > 0;
@@ -142,7 +152,7 @@ export function StepDecorations({
                     aria-label={`Disminuir ${item.name}`}
                     disabled={count <= 0}
                     onClick={(e) => onChangeDecorCount(id, -1, e)}
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center border transition-[background-color,transform] duration-150 active:scale-90 ${
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border transition-[background-color,transform] duration-150 active:scale-90 ${
                       count <= 0
                         ? 'opacity-35 cursor-not-allowed bg-goth-900 text-slate-600 border-slate-800'
                         : 'bg-goth-800 hover:bg-lilac-600 text-slate-100 border-slate-700 cursor-pointer'
@@ -151,7 +161,7 @@ export function StepDecorations({
                     <Minus className="w-3.5 h-3.5" />
                   </button>
 
-                  <span className="w-7 text-center text-sm font-black font-mono tabular-nums text-white">
+                  <span className="w-6 sm:w-7 text-center text-sm font-black font-mono tabular-nums text-white">
                     {count}
                   </span>
 
@@ -159,7 +169,7 @@ export function StepDecorations({
                     type="button"
                     aria-label={`Aumentar ${item.name}`}
                     onClick={(e) => onChangeDecorCount(id, 1, e)}
-                    className="w-8 h-8 rounded-lg bg-goth-800 hover:bg-lilac-600 text-slate-100 border border-slate-700 flex items-center justify-center transition-[background-color,transform] duration-150 active:scale-90 cursor-pointer"
+                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-goth-800 hover:bg-lilac-600 text-slate-100 border border-slate-700 flex items-center justify-center transition-[background-color,transform] duration-150 active:scale-90 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>

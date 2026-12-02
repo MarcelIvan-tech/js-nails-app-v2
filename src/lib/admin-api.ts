@@ -83,10 +83,11 @@ export async function handleAdminCreateAppointment(
   const status: AppointmentStatus =
     body.status === 'pending_deposit' ? 'pending_deposit' : 'confirmed';
   const total = Math.max(0, Math.round(Number(body.total) || 0));
-  const depositAmount = Math.max(
-    0,
-    Math.min(total, Math.round(Number(body.depositAmount) ?? 50))
-  );
+  const rawDeposit =
+    body.depositAmount !== undefined ? Number(body.depositAmount) : 50;
+  const depositAmount = Number.isNaN(rawDeposit)
+    ? Math.min(total, 50)
+    : Math.max(0, Math.min(total, Math.round(rawDeposit)));
   const balance = Math.max(0, total - depositAmount);
   const durationMinutes = Math.min(
     480,

@@ -1,18 +1,26 @@
 'use client';
 
 import React, {
+  useEffect,
   useMemo,
   useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
-import { ShieldCheck, Sparkles } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { LayoutDashboard, LogOut, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   computeDayAvailability,
   DEFAULT_SCHEDULE_CONFIG,
   formatTimeLabel,
 } from '@/lib/availability';
+import {
+  FIXED_DEPOSIT_MXN,
+  SERVICES_DATABASE,
+  STUDIO_WHATSAPP,
+} from '@/lib/catalog';
 import {
   buildWhatsAppUrl,
   calculateQuote,
@@ -26,10 +34,14 @@ import {
 import type {
   BaseCategory,
   BlockedRule,
+  BookingSlotSelection,
   BusyInterval,
   DecorFilterCategory,
+  GalleryPhoto,
+  ServiceItem,
   ShapeId,
   StudioScheduleConfig,
+  StudioSettings,
 } from '@/lib/types';
 import { validateClientForm } from '@/lib/validation';
 import { BatParticles, useBatParticles } from './BatParticles';
@@ -45,8 +57,14 @@ import { StepShapeSelector } from './StepShapeSelector';
 interface CotizadorAppProps {
   nowUtc?: Date;
   scheduleConfig?: StudioScheduleConfig;
+  studioSettings?: StudioSettings;
+  servicesCatalog?: Record<string, ServiceItem>;
+  galleryPhotos?: GalleryPhoto[];
   initialBusyIntervals?: BusyInterval[];
   initialBlockedRules?: BlockedRule[];
+  initialIsAdmin?: boolean;
+  adminEmail?: string | null;
+  persistAppointments?: boolean;
 }
 
 // Hydration-safe external clock store (null during SSR, live 30s tick on client)
@@ -70,14 +88,28 @@ function subscribeClientClock(listener: () => void): () => void {
 
 export function CotizadorApp({
   nowUtc,
-  scheduleConfig = DEFAULT_SCHEDULE_CONFIG,
+  scheduleConfig,
+  studioSettings,
+  servicesCatalog = SERVICES_DATABASE,
+  galleryPhotos,
   initialBusyIntervals = [],
   initialBlockedRules = [],
+  initialIsAdmin = false,
+  adminEmail = null,
+  persistAppointments = false,
 }: CotizadorAppProps) {
+  const router = useRouter();
   const [state, dispatch] = useReducer(quoteReducer, INITIAL_QUOTE_STATE);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showValidationErrors, setShowValidationErrors] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(initialIsAdmin);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const effectiveSchedule: StudioScheduleConfig =
+    studioSettings ?? scheduleConfig ?? DEFAULT_SCHEDULE_CONFIG;
+  const depositAmount = studioSettings?.depositAmount ?? FIXED_DEPOSIT_MXN;
+  const studioWhatsapp = studioSettings?.whatsappPhone ?? STUDIO_WHATSAPP;
 
   const liveClientClock = useSyncExternalStore(
     subscribeClientClock,
@@ -92,32 +124,47 @@ export function CotizadorApp({
 
   const { particles, spawnBats } = useBatParticles();
 
-  const summary = useMemo(() => calculateQuote(state), [state]);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const summary = useMemo(
+    () => calculateQuote(state, servicesCatalog, depositAmount),
+    [state, servicesCatalog, depositAmount]
+  );
 
   const baseValidation = useMemo(
     () =>
-      validateClientForm({
-        baseId: state.baseId,
-        clientName: state.clientName,
-        clientPhone: state.clientPhone,
-        selectedDate: state.selectedDate,
-        selectedTime: state.selectedTime,
-      }),
+      validateClientForm(
+        {
+          baseId: state.baseId,
+          clientName: state.clientName,
+          clientPhone: state.clientPhone,
+          selectedDate: state.selectedDate,
+          selectedTime: state.selectedTime,
+        },
+        servicesCatalog
+      ),
     [
       state.baseId,
       state.clientName,
       state.clientPhone,
       state.selectedDate,
       state.selectedTime,
+      servicesCatalog,
     ]
   );
 
-  // Also ensure the chosen slot has not expired across the 3-hour lead-time boundary
+  // Also ensure the chosen slot has not expired across the lead-time boundary
   const slotStillAvailable = useMemo(() => {
     if (!state.selectedDate || !state.selectedTime || !effectiveNow) return true;
     const day = computeDayAvailability(
       state.selectedDate,
-      scheduleConfig,
+      effectiveSchedule,
       initialBusyIntervals,
       initialBlockedRules,
       effectiveNow
@@ -128,7 +175,7 @@ export function CotizadorApp({
     state.selectedDate,
     state.selectedTime,
     effectiveNow,
-    scheduleConfig,
+    effectiveSchedule,
     initialBusyIntervals,
     initialBlockedRules,
   ]);
@@ -147,6 +194,15 @@ export function CotizadorApp({
     return baseValidation;
   }, [baseValidation, slotStillAvailable]);
 
+  const selectedSlot: BookingSlotSelection | null =
+    state.selectedDate && state.selectedTime
+      ? {
+          date: state.selectedDate,
+          time: state.selectedTime,
+          label: formatTimeLabel(state.selectedTime),
+        }
+      : null;
+
   const triggerToast = (msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) {
@@ -154,7 +210,7 @@ export function CotizadorApp({
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastMsg(null);
-    }, 3200);
+    }, 3400);
   };
 
   const spawnAtEvent = (e: React.MouseEvent<HTMLElement>) => {
@@ -222,7 +278,18 @@ export function CotizadorApp({
     spawnAtEvent(e);
   };
 
-  const handleSendWhatsApp = () => {
+  const handleAdminLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Ignore network hiccup during signout
+    }
+    setIsAdmin(false);
+    triggerToast('Sesión de administrador cerrada.');
+    router.refresh();
+  };
+
+  const handleSendWhatsApp = async () => {
     if (!validation.isValid) {
       setDrawerOpen(false);
       setShowValidationErrors(true);
@@ -252,40 +319,80 @@ export function CotizadorApp({
       return;
     }
 
-    const slot =
-      state.selectedDate && state.selectedTime
-        ? {
-            date: state.selectedDate,
-            time: state.selectedTime,
-            label: formatTimeLabel(state.selectedTime),
+    let createdFolio: string | null = null;
+
+    if (persistAppointments && state.selectedDate && state.selectedTime) {
+      if (isSubmitting) return;
+      setIsSubmitting(true);
+      try {
+        const res = await fetch('/api/appointments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            shapeId: state.shapeId,
+            baseId: state.baseId,
+            retiroId: state.retiroId,
+            decorations: state.decorations,
+            appointmentDate: state.selectedDate,
+            timeSlot: state.selectedTime,
+            clientName: state.clientName,
+            clientPhone: validation.normalizedPhone,
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          appointment?: { folio?: string | null };
+        };
+        if (!res.ok) {
+          triggerToast(
+            data.error || 'Ese horario ya no está disponible. Elige otro.'
+          );
+          if (res.status === 409) {
+            router.refresh();
           }
-        : null;
+          setIsSubmitting(false);
+          return;
+        }
+        createdFolio = data.appointment?.folio ?? null;
+      } catch {
+        // Offline / network fallback keeps WhatsApp opening
+      } finally {
+        setIsSubmitting(false);
+      }
+    }
 
     const message = generateWhatsAppMessage(
       state,
       state.clientName,
       validation.normalizedPhone,
-      slot
+      selectedSlot,
+      {
+        catalog: servicesCatalog,
+        depositAmount,
+        studioWhatsapp,
+        folio: createdFolio,
+      }
     );
-    const url = buildWhatsAppUrl(message);
+    const url = buildWhatsAppUrl(message, studioWhatsapp);
     window.open(url, '_blank', 'noopener,noreferrer');
-    triggerToast('Abriendo WhatsApp con tu cotización oficial...');
+    triggerToast(
+      createdFolio
+        ? `Solicitud #${createdFolio} registrada. Abriendo WhatsApp...`
+        : 'Abriendo WhatsApp con tu cotización oficial...'
+    );
   };
 
   const handleCopySummary = async () => {
-    const slot =
-      state.selectedDate && state.selectedTime
-        ? {
-            date: state.selectedDate,
-            time: state.selectedTime,
-            label: formatTimeLabel(state.selectedTime),
-          }
-        : null;
     const message = generateWhatsAppMessage(
       state,
       state.clientName,
       validation.normalizedPhone || state.clientPhone,
-      slot
+      selectedSlot,
+      {
+        catalog: servicesCatalog,
+        depositAmount,
+        studioWhatsapp,
+      }
     );
     try {
       await navigator.clipboard.writeText(message);
@@ -305,6 +412,39 @@ export function CotizadorApp({
   return (
     <GothicFrame>
       <BatParticles particles={particles} />
+
+      {/* Admin Active Bar (Hidden for normal public users) */}
+      {isAdmin && (
+        <div className="mb-5 rounded-2xl bg-lilac-950/90 border border-lilac-400/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="flex items-center gap-2 text-xs text-lilac-100">
+            <ShieldCheck className="w-4 h-4 text-lilac-300 flex-shrink-0" />
+            <span className="font-bold">Modo Admin activo</span>
+            {adminEmail && (
+              <span className="hidden sm:inline text-lilac-300/80 font-mono">
+                • {adminEmail}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Link
+              href="/admin"
+              className="px-3 py-1.5 rounded-xl bg-lilac-600 hover:bg-lilac-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>Ir al Panel</span>
+            </Link>
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              className="px-3 py-1.5 rounded-xl bg-goth-900 hover:bg-rose-950/60 text-slate-200 hover:text-rose-200 border border-slate-700 hover:border-rose-500/40 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Salir</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toastMsg && (
@@ -341,6 +481,7 @@ export function CotizadorApp({
           selectedBaseId={state.baseId}
           selectedShape={state.shapeId}
           categoryLengths={state.categoryLengths}
+          catalog={servicesCatalog}
           onSwitchTab={handleSwitchTab}
           onToggleBaseService={handleToggleBaseService}
           onAdjustExtensionLength={handleAdjustExtensionLength}
@@ -348,12 +489,14 @@ export function CotizadorApp({
 
         <StepRetiro
           selectedRetiroId={state.retiroId}
+          catalog={servicesCatalog}
           onSelectRetiro={handleSelectRetiro}
         />
 
         <StepDecorations
           decorations={state.decorations}
           activeFilter={state.decorFilter}
+          catalog={servicesCatalog}
           onSetFilter={handleSetFilter}
           onChangeDecorCount={handleChangeDecorCount}
           onClearDecorations={() => dispatch({ type: 'CLEAR_DECORATIONS' })}
@@ -367,9 +510,14 @@ export function CotizadorApp({
           summary={summary}
           validation={validation}
           showValidationErrors={showValidationErrors}
-          scheduleConfig={scheduleConfig}
+          scheduleConfig={effectiveSchedule}
           busyIntervals={initialBusyIntervals}
           blockedRules={initialBlockedRules}
+          depositAmount={depositAmount}
+          studioWhatsapp={studioWhatsapp}
+          isAdmin={isAdmin}
+          isSubmitting={isSubmitting}
+          onToast={triggerToast}
           nowUtc={effectiveNow}
           nameInputRef={nameInputRef}
           phoneInputRef={phoneInputRef}
@@ -386,11 +534,18 @@ export function CotizadorApp({
           onReset={handleReset}
         />
 
-        <SocialShowcase />
+        <SocialShowcase
+          galleryPhotos={galleryPhotos}
+          whatsappPhone={studioWhatsapp}
+          depositAmount={depositAmount}
+          isAdmin={isAdmin}
+        />
       </div>
 
       <MobileFloatingBar
         summary={summary}
+        depositAmount={depositAmount}
+        selectedSlot={selectedSlot}
         drawerOpen={drawerOpen}
         onOpenDrawer={() => setDrawerOpen(true)}
         onCloseDrawer={() => setDrawerOpen(false)}

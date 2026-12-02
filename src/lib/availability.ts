@@ -56,7 +56,7 @@ export function getCdmxDayOfWeek(dateStr: string): number {
   return new Date(Date.UTC(year, month0, day)).getUTCDay();
 }
 
-function cdmxSlotStartUtcMs(dateStr: string, time24: string): number {
+export function cdmxSlotStartUtcMs(dateStr: string, time24: string): number {
   const { year, month0, day } = parseDateParts(dateStr);
   const [hh, mm] = time24.split(':').map(Number);
   // UTC ms corresponding to CDMX local time (UTC = CDMX + 6h)

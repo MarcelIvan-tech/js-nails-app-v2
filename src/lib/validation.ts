@@ -1,5 +1,5 @@
 import { SERVICES_DATABASE } from './catalog';
-import type { ValidationResult } from './types';
+import type { ServiceItem, ValidationResult } from './types';
 
 /**
  * Normalizes a Mexican phone input by stripping non-digits and optional leading "52"
@@ -16,22 +16,26 @@ export function normalizePhone(raw: string): string {
   return digits;
 }
 
-export function validateClientForm(input: {
-  baseId: string | null;
-  clientName: string;
-  clientPhone: string;
-  selectedDate: string | null;
-  selectedTime: string | null;
-}): ValidationResult {
+export function validateClientForm(
+  input: {
+    baseId: string | null;
+    clientName: string;
+    clientPhone: string;
+    selectedDate: string | null;
+    selectedTime: string | null;
+  },
+  catalog: Record<string, ServiceItem> = SERVICES_DATABASE
+): ValidationResult {
   const trimmedName = input.clientName.trim();
   const hasLetters = /\p{L}/u.test(trimmedName);
-  const isDigitsOnly = trimmedName.length > 0 && /^\d+$/.test(trimmedName.replace(/\s+/g, ''));
+  const isDigitsOnly =
+    trimmedName.length > 0 && /^\d+$/.test(trimmedName.replace(/\s+/g, ''));
   const nameValid = trimmedName.length > 0 && hasLetters && !isDigitsOnly;
 
   const normalizedPhone = normalizePhone(input.clientPhone);
   const phoneValid = /^\d{10}$/.test(normalizedPhone);
 
-  const baseValid = Boolean(input.baseId && SERVICES_DATABASE[input.baseId]);
+  const baseValid = Boolean(input.baseId && catalog[input.baseId]);
   const slotValid = Boolean(input.selectedDate && input.selectedTime);
 
   let firstErrorField: ValidationResult['firstErrorField'] = null;

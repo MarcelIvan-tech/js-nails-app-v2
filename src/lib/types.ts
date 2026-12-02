@@ -11,11 +11,14 @@ export interface ServiceItem {
   step: ServiceStep;
   cat?: BaseCategory;
   catType?: Exclude<DecorFilterCategory, 'all'>;
+  pricingMode?: 'fixed' | 'per_unit';
   name: string;
   price: number;
   unit: string;
   desc: string;
   iconKey: string;
+  sortOrder?: number;
+  isActive?: boolean;
 }
 
 export interface ShapeItem {
@@ -110,4 +113,56 @@ export interface DayAvailability {
   isWorkingDay: boolean;
   isBookable: boolean;
   slots: SlotAvailability[];
+}
+
+export interface StudioSettings extends StudioScheduleConfig {
+  depositAmount: number;
+  whatsappPhone: string;
+}
+
+export interface GalleryPhoto {
+  id: string;
+  imageUrl: string;
+  storagePath?: string | null;
+  caption: string;
+  sortOrder: number;
+  isVisible: boolean;
+}
+
+export type AppointmentStatus =
+  | 'pending_deposit'
+  | 'confirmed'
+  | 'completed'
+  | 'cancelled';
+
+export interface AppointmentBreakdown {
+  shapeName: string | null;
+  baseName: string | null;
+  retiroName: string | null;
+  decors: Array<{
+    id: string;
+    name: string;
+    count: number;
+    unit: string;
+    subtotal: number;
+  }>;
+}
+
+export interface AppointmentRecord {
+  id: string;
+  folio: string;
+  client_name: string;
+  client_phone: string;
+  appointment_date: string;
+  time_slot: string;
+  duration_minutes: number;
+  status: AppointmentStatus;
+  breakdown_json: AppointmentBreakdown;
+  subtotal: number;
+  deposit_amount: number;
+  total: number;
+  balance: number;
+  google_event_id: string | null;
+  notes: string;
+  created_at: string;
 }

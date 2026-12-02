@@ -1,26 +1,221 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-gothic: var(--font-gothic), cursive;
+  --font-luxury: var(--font-luxury), serif;
+  --font-sans: var(--font-sans), sans-serif;
+
+  --color-goth-950: #09070f;
+  --color-goth-900: #0f0c18;
+  --color-goth-850: #161224;
+  --color-goth-800: #1c172d;
+  --color-goth-750: #241e3a;
+  --color-goth-700: #2e2644;
+  --color-goth-600: #3d345a;
+
+  --color-lilac-100: #f5f3ff;
+  --color-lilac-200: #ede9fe;
+  --color-lilac-300: #d8b4fe;
+  --color-lilac-400: #c4b5fd;
+  --color-lilac-500: #a78bfa;
+  --color-lilac-600: #8b5cf6;
+  --color-lilac-700: #7c3aed;
+  --color-lilac-800: #5b21b6;
+  --color-lilac-900: #3b0764;
+  --color-lilac-950: #1e0538;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* Custom Gothic Obsidian & Lilac Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #09070f;
+}
+::-webkit-scrollbar-thumb {
+  background: #1c172d;
+  border: 1px solid rgba(167, 139, 250, 0.25);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #8b5cf6;
+}
+
+/* Metallic Lilac & Silver Text Gradients */
+.text-metallic-lilac {
+  background: linear-gradient(
+    135deg,
+    #ffffff 0%,
+    #e9d5ff 28%,
+    #c4b5fd 58%,
+    #a78bfa 82%,
+    #8b5cf6 100%
+  );
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.text-metallic-silver {
+  background: linear-gradient(135deg, #ffffff 0%, #e2e8f0 48%, #94a3b8 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Gothic Smoked Surface (mobile-friendly without heavy fixed attachment) */
+.glass-panel {
+  background: rgba(15, 12, 24, 0.9);
+  border: 1px solid rgba(167, 139, 250, 0.22);
+  box-shadow: 0 12px 36px -12px rgba(0, 0, 0, 0.78);
+}
+
+/* Coffin Shape Card Geometry */
+.coffin-clip {
+  clip-path: polygon(18% 0, 82% 0, 100% 24%, 82% 100%, 18% 100%, 0 24%);
+}
+
+.coffin-border {
+  clip-path: polygon(18% 0, 82% 0, 100% 24%, 82% 100%, 18% 100%, 0 24%);
+  padding: 1.5px;
+  background: linear-gradient(
+    180deg,
+    rgba(196, 181, 253, 0.4) 0%,
+    rgba(46, 38, 68, 0.9) 50%,
+    rgba(167, 139, 250, 0.25) 100%
+  );
+  transition: background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.coffin-border[data-active="true"] {
+  background: linear-gradient(180deg, #ede9fe 0%, #a78bfa 50%, #7c3aed 100%);
+}
+
+.coffin-inner {
+  clip-path: polygon(18% 0, 82% 0, 100% 24%, 82% 100%, 18% 100%, 0 24%);
+  background: linear-gradient(180deg, #161224 0%, #0d0a17 100%);
+  transition: background-color 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.coffin-border[data-active="true"] .coffin-inner {
+  background: linear-gradient(180deg, rgba(46, 34, 76, 0.96) 0%, rgba(22, 17, 36, 0.98) 100%);
+}
+
+.coffin-card-shell {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  touch-action: manipulation;
+}
+
+.coffin-card-shell:hover {
+  transform: translateY(-2px);
+}
+
+.coffin-card-shell:active {
+  transform: scale(0.97);
+}
+
+.coffin-card-shell[data-active="true"] {
+  box-shadow: 0 0 22px -6px rgba(167, 139, 250, 0.45);
+}
+
+/* 60 FPS GPU-only Wing Animations on SVG <g> */
+@keyframes batWingFlapLeft {
+  0%,
+  100% {
+    transform: rotate(0deg) scaleY(1);
+  }
+  50% {
+    transform: rotate(-7deg) scaleY(0.91);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@keyframes batWingFlapRight {
+  0%,
+  100% {
+    transform: rotate(0deg) scaleY(1);
+  }
+  50% {
+    transform: rotate(7deg) scaleY(0.91);
+  }
+}
+
+@keyframes batWingBottomLeft {
+  0%,
+  100% {
+    transform: rotate(0deg) scaleY(1);
+  }
+  50% {
+    transform: rotate(6deg) scaleY(0.92);
+  }
+}
+
+@keyframes batWingBottomRight {
+  0%,
+  100% {
+    transform: rotate(0deg) scaleY(1);
+  }
+  50% {
+    transform: rotate(-6deg) scaleY(0.92);
+  }
+}
+
+@keyframes batParticleFly {
+  0% {
+    opacity: 0.95;
+    transform: translate3d(-50%, -50%, 0) scale(0.65) rotate(var(--rot-start, 0deg));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(
+        calc(-50% + var(--tx, 0px)),
+        calc(-50% + var(--ty, -90px)),
+        0
+      )
+      scale(1.05)
+      rotate(var(--rot-end, 15deg));
+  }
+}
+
+.wing-group-left {
+  transform-box: fill-box;
+  transform-origin: 96% 52%;
+  animation: batWingFlapLeft 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.wing-group-right {
+  transform-box: fill-box;
+  transform-origin: 4% 52%;
+  animation: batWingFlapRight 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.wing-group-bottom-left {
+  transform-box: fill-box;
+  transform-origin: 96% 48%;
+  animation: batWingBottomLeft 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.wing-group-bottom-right {
+  transform-box: fill-box;
+  transform-origin: 4% 48%;
+  animation: batWingBottomRight 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.bat-particle-anim {
+  animation: batParticleFly var(--dur, 0.85s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wing-group-left,
+  .wing-group-right,
+  .wing-group-bottom-left,
+  .wing-group-bottom-right,
+  .bat-particle-anim {
+    animation: none !important;
+  }
+  .coffin-card-shell,
+  .coffin-border,
+  .coffin-inner {
+    transition: none !important;
+  }
 }

@@ -11,6 +11,12 @@ import {
   normalizePrivateKey,
   parseGoogleCalendarIds,
 } from '@/lib/google-calendar';
+import { computeDayAvailability, DEFAULT_SCHEDULE_CONFIG } from '@/lib/availability';
+import {
+  confirmedAppointmentsToBusyIntervals,
+  handleGetAvailability,
+  loadPublicStudioBootstrap,
+} from '@/lib/studio-data';
 import type { AppointmentRecord } from '@/lib/types';
 
 describe('Google Calendar Zero-Dependency Client (Phase 3)', () => {
@@ -264,5 +270,59 @@ describe('Google Calendar Zero-Dependency Client (Phase 3)', () => {
         fetchFn: fetchMock as unknown as typeof fetch,
       })
     ).resolves.toBeUndefined();
+  });
+
+  it('loadPublicStudioBootstrap merges Google Calendar FreeBusy with Supabase intervals and fails closed on throwOnDbError', async () => {
+    const nowUtc = new Date('2026-12-01T15:00:00.000Z');
+    const bootstrap = await loadPublicStudioBootstrap({
+      throwOnDbError: true,
+      nowUtc,
+      googleFreeBusyFetcher: async () => [
+        {
+          // Personal Google Calendar event on Dec 7 13:00-14:30 CDMX (19:00-20:30Z)
+          startIso: '2026-12-07T19:00:00.000Z',
+          endIso: '2026-12-07T20:30:00.000Z',
+        },
+      ],
+    });
+
+    const day7 = computeDayAvailability(
+      '2026-12-07',
+      DEFAULT_SCHEDULE_CONFIG,
+      bootstrap.busyIntervals,
+      bootstrap.blockedRules,
+      nowUtc
+    );
+    expect(day7.slots.find((s) => s.time === '10:00')?.status).toBe('available');
+    expect(day7.slots.find((s) => s.time === '13:00')?.status).toBe('unavailable');
+
+    await expect(
+      loadPublicStudioBootstrap({
+        throwOnDbError: true,
+        nowUtc,
+        googleFreeBusyFetcher: async () => {
+          throw new Error('Google API 500');
+        },
+      })
+    ).rejects.toThrow(/Google API 500/i);
+
+    const api503 = await handleGetAvailability('2026-12', {
+      loadAvailabilityInputs: async () => {
+        const res = await loadPublicStudioBootstrap({
+          throwOnDbError: true,
+          nowUtc,
+          googleFreeBusyFetcher: async () => {
+            throw new Error('Google down');
+          },
+        });
+        return {
+          settings: res.studioSettings,
+          blockedRules: res.blockedRules,
+          busyIntervals: res.busyIntervals,
+        };
+      },
+    });
+    expect(api503.status).toBe(503);
+    expect(confirmedAppointmentsToBusyIntervals([])).toEqual([]);
   });
 });

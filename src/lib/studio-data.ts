@@ -16,6 +16,10 @@ import {
   STUDIO_WHATSAPP,
 } from './catalog';
 import { calculateQuote } from './pricing';
+import {
+  fetchGoogleCalendarFreeBusy,
+  isGoogleCalendarConfigured,
+} from './google-calendar';
 import { createSupabaseServiceClient } from './supabase/server';
 import type {
   AppointmentBreakdown,
@@ -147,24 +151,64 @@ export interface PublicStudioBootstrap {
   blockedRules: BlockedRule[];
 }
 
-export async function loadPublicStudioBootstrap(options?: {
+export interface LoadBootstrapOptions {
   throwOnDbError?: boolean;
-}): Promise<PublicStudioBootstrap> {
+  nowUtc?: Date;
+  googleFreeBusyFetcher?:
+    | ((timeMinIso: string, timeMaxIso: string) => Promise<BusyInterval[]>)
+    | null;
+}
+
+export async function loadPublicStudioBootstrap(
+  options?: LoadBootstrapOptions
+): Promise<PublicStudioBootstrap> {
+  const nowUtc = options?.nowUtc ?? new Date();
+  const todayCdmx = getMexicoCityNow(nowUtc).dateStr;
+  const windowStartMs = cdmxSlotStartUtcMs(todayCdmx, '00:00');
+  const windowEndMs = windowStartMs + 185 * 24 * 60 * 60 * 1000;
+  const gcalFetcher =
+    options && 'googleFreeBusyFetcher' in options
+      ? options.googleFreeBusyFetcher
+      : isGoogleCalendarConfigured()
+      ? (minIso: string, maxIso: string) =>
+          fetchGoogleCalendarFreeBusy(minIso, maxIso)
+      : null;
+
+  const gcalPromise: Promise<BusyInterval[]> = gcalFetcher
+    ? gcalFetcher(
+        new Date(windowStartMs).toISOString(),
+        new Date(windowEndMs).toISOString()
+      )
+    : Promise.resolve([]);
+
   if (!isSupabaseConfigured() || !isSupabaseAdminConfigured()) {
-    return {
-      servicesCatalog: SERVICES_DATABASE,
-      studioSettings: DEFAULT_STUDIO_SETTINGS,
-      galleryPhotos: DEFAULT_GALLERY_PHOTOS,
-      busyIntervals: [],
-      blockedRules: [],
-    };
+    try {
+      const gcalBusy = await gcalPromise;
+      return {
+        servicesCatalog: SERVICES_DATABASE,
+        studioSettings: DEFAULT_STUDIO_SETTINGS,
+        galleryPhotos: DEFAULT_GALLERY_PHOTOS,
+        busyIntervals: gcalBusy,
+        blockedRules: [],
+      };
+    } catch (err) {
+      if (options?.throwOnDbError) {
+        throw err;
+      }
+      return {
+        servicesCatalog: SERVICES_DATABASE,
+        studioSettings: DEFAULT_STUDIO_SETTINGS,
+        galleryPhotos: DEFAULT_GALLERY_PHOTOS,
+        busyIntervals: [],
+        blockedRules: [],
+      };
+    }
   }
 
   try {
     const supabase = createSupabaseServiceClient();
-    const todayCdmx = getMexicoCityNow().dateStr;
 
-    const [servicesRes, settingsRes, blockedRes, apptsRes, galleryRes] =
+    const [servicesRes, settingsRes, blockedRes, apptsRes, galleryRes, gcalBusy] =
       await Promise.all([
         supabase
           .from('services')
@@ -194,6 +238,7 @@ export async function loadPublicStudioBootstrap(options?: {
           .select('id, image_url, storage_path, caption, sort_order, is_visible')
           .eq('is_visible', true)
           .order('sort_order', { ascending: true }),
+        gcalPromise,
       ]);
 
     if (
@@ -223,9 +268,8 @@ export async function loadPublicStudioBootstrap(options?: {
       timeSlot: r.time_slot ?? null,
     }));
 
-    const busyIntervals = confirmedAppointmentsToBusyIntervals(
-      apptsRes.data ?? []
-    );
+    const dbBusy = confirmedAppointmentsToBusyIntervals(apptsRes.data ?? []);
+    const busyIntervals = [...dbBusy, ...gcalBusy];
 
     const galleryPhotos: GalleryPhoto[] =
       !galleryRes.error && galleryRes.data && galleryRes.data.length > 0

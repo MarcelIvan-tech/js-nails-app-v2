@@ -209,7 +209,7 @@ export function StepBaseService({
         const serviceId = getExtensionServiceId(cat, currentLength);
         const item = SERVICES_DATABASE[serviceId];
         const isActive = selectedBaseId === serviceId;
-        const nailHeight = 28 + currentLength * 6;
+        const nailScale = 0.36 + (currentLength / 8) * 0.64;
         const pathD = getNailPathForShape(selectedShape);
 
         return (
@@ -217,78 +217,88 @@ export function StepBaseService({
             <CoffinCard
               as="div"
               active={isActive}
-              onClick={(e) => onToggleBaseService(serviceId, e)}
-              className="min-h-[370px] cursor-pointer"
+              className="min-h-[370px]"
               innerClassName="p-4 sm:p-5"
             >
-              <div className="w-full flex flex-col items-center pb-2.5 border-b border-slate-800/80">
-                <div className="flex items-center gap-2">
-                  {isActive ? (
-                    <CheckCircle2 className="w-4 h-4 text-lilac-300" />
-                  ) : (
-                    <Circle className="w-4 h-4 text-slate-500" />
-                  )}
-                  <span className="text-sm font-bold text-white tracking-wide">
-                    {cfg.name}
-                  </span>
+              <button
+                type="button"
+                aria-pressed={isActive}
+                aria-label={`${item.name} $${item.price} MXN`}
+                onClick={(e) => onToggleBaseService(serviceId, e)}
+                className="w-full flex flex-col items-center text-center cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-lilac-400"
+              >
+                <div className="w-full flex flex-col items-center pb-2.5 border-b border-slate-800/80">
+                  <div className="flex items-center gap-2">
+                    {isActive ? (
+                      <CheckCircle2 className="w-4 h-4 text-lilac-300" />
+                    ) : (
+                      <Circle className="w-4 h-4 text-slate-500" />
+                    )}
+                    <span className="text-sm font-bold text-white tracking-wide">
+                      {cfg.name}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono mt-1">
+                    Punta:{' '}
+                    <span className="text-lilac-300 font-semibold uppercase">
+                      {shapeLabel}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-400 font-mono mt-1">
-                  Punta:{' '}
-                  <span className="text-lilac-300 font-semibold uppercase">
-                    {shapeLabel}
-                  </span>
-                </div>
-              </div>
 
-              {/* Dynamic Nail Silhouette SVG */}
-              <div className="my-2 flex flex-col items-center justify-end h-24 w-full overflow-hidden">
-                <svg
-                  viewBox="0 0 20 80"
-                  preserveAspectRatio="none"
-                  className="w-8 transition-[height] duration-200"
-                  style={{ height: `${nailHeight}px` }}
-                >
-                  <defs>
-                    <linearGradient
-                      id={`nailGrad-${cat}`}
-                      x1="0%"
-                      y1="100%"
-                      x2="0%"
-                      y2="0%"
-                    >
-                      <stop offset="0%" stopColor="#241442" />
-                      <stop offset="50%" stopColor="#7c3aed" />
-                      <stop offset="88%" stopColor="#a78bfa" />
-                      <stop offset="100%" stopColor="#f5f3ff" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d={pathD}
-                    fill={`url(#nailGrad-${cat})`}
-                    stroke="#c4b5fd"
-                    strokeWidth="1.3"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
+                {/* Dynamic Nail Silhouette SVG (GPU scaleY only) */}
+                <div className="my-2 flex flex-col items-center justify-end h-24 w-full overflow-hidden">
+                  <svg
+                    viewBox="0 0 20 80"
+                    preserveAspectRatio="none"
+                    className="w-8 h-20 transition-transform duration-200 ease-out"
+                    style={{
+                      transform: `scaleY(${nailScale.toFixed(3)})`,
+                      transformOrigin: 'bottom',
+                    }}
+                  >
+                    <defs>
+                      <linearGradient
+                        id={`nailGrad-${cat}`}
+                        x1="0%"
+                        y1="100%"
+                        x2="0%"
+                        y2="0%"
+                      >
+                        <stop offset="0%" stopColor="#241442" />
+                        <stop offset="50%" stopColor="#7c3aed" />
+                        <stop offset="88%" stopColor="#a78bfa" />
+                        <stop offset="100%" stopColor="#f5f3ff" />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d={pathD}
+                      fill={`url(#nailGrad-${cat})`}
+                      stroke="#c4b5fd"
+                      strokeWidth="1.3"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
 
-              {/* Hero Price */}
-              <div className="w-full my-2 py-2.5 px-3 rounded-2xl bg-goth-950/90 border border-lilac-500/40 text-center">
-                <span className="text-[10px] uppercase tracking-widest text-slate-400 font-mono block">
-                  Inversión del Set
-                </span>
-                <div className="text-3xl sm:text-4xl font-black font-mono tabular-nums text-metallic-lilac mt-0.5">
-                  ${item.price}{' '}
-                  <span className="text-xs font-normal text-slate-300">
-                    MXN
+                {/* Hero Price */}
+                <div className="w-full my-2 py-2.5 px-3 rounded-2xl bg-goth-950/90 border border-lilac-500/40 text-center">
+                  <span className="text-[10px] uppercase tracking-widest text-slate-400 font-mono block">
+                    Inversión del Set
+                  </span>
+                  <div className="text-3xl sm:text-4xl font-black font-mono tabular-nums text-metallic-lilac mt-0.5">
+                    ${item.price}{' '}
+                    <span className="text-xs font-normal text-slate-300">
+                      MXN
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 block mt-0.5">
+                    {isActive
+                      ? 'Servicio activo en tu ticket (toca para desmarcar)'
+                      : 'Toca aquí o usa (-)/(+) para seleccionar'}
                   </span>
                 </div>
-                <span className="text-[10px] text-slate-400 block mt-0.5">
-                  {isActive
-                    ? 'Servicio activo en tu ticket (toca para desmarcar)'
-                    : 'Toca la tarjeta o usa (-)/(+) para seleccionar'}
-                </span>
-              </div>
+              </button>
 
               {/* Length Stepper Controls */}
               <div className="w-full pt-2.5 border-t border-slate-800/80 mt-auto">
@@ -297,10 +307,7 @@ export function StepBaseService({
                     type="button"
                     aria-label={`Disminuir largo de ${cfg.name}`}
                     disabled={currentLength <= 1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onAdjustExtensionLength(cat, -1, e);
-                    }}
+                    onClick={(e) => onAdjustExtensionLength(cat, -1, e)}
                     className={`w-11 h-11 rounded-2xl border flex items-center justify-center transition-[transform,background-color] duration-150 active:scale-90 ${
                       currentLength <= 1
                         ? 'opacity-35 cursor-not-allowed bg-goth-900 text-slate-600 border-slate-800'
@@ -323,12 +330,12 @@ export function StepBaseService({
                       {[1, 2, 3, 4, 5, 6, 7, 8].map((lvl) => (
                         <span
                           key={lvl}
-                          className={`h-1.5 rounded-full transition-[width,background-color] duration-200 ${
+                          className={`h-1.5 w-2 rounded-full transition-colors duration-200 ${
                             lvl === currentLength
-                              ? 'w-3.5 bg-lilac-400'
+                              ? 'bg-lilac-300 scale-110'
                               : lvl < currentLength
-                              ? 'w-1.5 bg-lilac-600/80'
-                              : 'w-1 bg-slate-800'
+                              ? 'bg-lilac-600/80'
+                              : 'bg-slate-800'
                           }`}
                         />
                       ))}
@@ -339,10 +346,7 @@ export function StepBaseService({
                     type="button"
                     aria-label={`Aumentar largo de ${cfg.name}`}
                     disabled={currentLength >= 8}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onAdjustExtensionLength(cat, 1, e);
-                    }}
+                    onClick={(e) => onAdjustExtensionLength(cat, 1, e)}
                     className={`w-11 h-11 rounded-2xl border flex items-center justify-center transition-[transform,background-color] duration-150 active:scale-90 ${
                       currentLength >= 8
                         ? 'opacity-35 cursor-not-allowed bg-goth-900 text-slate-600 border-slate-800'

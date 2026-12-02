@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { MessageCircle, Receipt, X } from 'lucide-react';
 import type { QuoteSummary } from '@/lib/types';
 
@@ -19,6 +19,17 @@ export function MobileFloatingBar({
   onCloseDrawer,
   onSendWhatsAppFromDrawer,
 }: MobileFloatingBarProps) {
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseDrawer();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen, onCloseDrawer]);
+
   return (
     <>
       {/* Mobile Bottom Floating Bar */}
@@ -70,6 +81,10 @@ export function MobileFloatingBar({
       <div
         data-testid="mobile-drawer"
         aria-hidden={!drawerOpen}
+        inert={!drawerOpen}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onCloseDrawer();
+        }}
         className={`lg:hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm transition-opacity duration-200 ${
           drawerOpen
             ? 'opacity-100 pointer-events-auto'

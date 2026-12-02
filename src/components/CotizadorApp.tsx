@@ -1,8 +1,18 @@
 'use client';
 
-import React, { useMemo, useReducer, useRef, useState } from 'react';
+import React, {
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { ShieldCheck, Sparkles } from 'lucide-react';
-import { DEFAULT_SCHEDULE_CONFIG, formatTimeLabel } from '@/lib/availability';
+import {
+  computeDayAvailability,
+  DEFAULT_SCHEDULE_CONFIG,
+  formatTimeLabel,
+} from '@/lib/availability';
 import {
   buildWhatsAppUrl,
   calculateQuote,
@@ -39,6 +49,25 @@ interface CotizadorAppProps {
   initialBlockedRules?: BlockedRule[];
 }
 
+// Hydration-safe external clock store (null during SSR, live 30s tick on client)
+let cachedClientClock: Date | null = null;
+function getClientClockSnapshot(): Date {
+  if (!cachedClientClock) {
+    cachedClientClock = new Date();
+  }
+  return cachedClientClock;
+}
+function getServerClockSnapshot(): Date | null {
+  return null;
+}
+function subscribeClientClock(listener: () => void): () => void {
+  const id = window.setInterval(() => {
+    cachedClientClock = new Date();
+    listener();
+  }, 30_000);
+  return () => window.clearInterval(id);
+}
+
 export function CotizadorApp({
   nowUtc,
   scheduleConfig = DEFAULT_SCHEDULE_CONFIG,
@@ -50,6 +79,13 @@ export function CotizadorApp({
   const [showValidationErrors, setShowValidationErrors] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  const liveClientClock = useSyncExternalStore(
+    subscribeClientClock,
+    getClientClockSnapshot,
+    getServerClockSnapshot
+  );
+  const effectiveNow = nowUtc ?? liveClientClock;
+
   const toastTimerRef = useRef<number | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const phoneInputRef = useRef<HTMLInputElement | null>(null);
@@ -58,7 +94,7 @@ export function CotizadorApp({
 
   const summary = useMemo(() => calculateQuote(state), [state]);
 
-  const validation = useMemo(
+  const baseValidation = useMemo(
     () =>
       validateClientForm({
         baseId: state.baseId,
@@ -75,6 +111,41 @@ export function CotizadorApp({
       state.selectedTime,
     ]
   );
+
+  // Also ensure the chosen slot has not expired across the 3-hour lead-time boundary
+  const slotStillAvailable = useMemo(() => {
+    if (!state.selectedDate || !state.selectedTime || !effectiveNow) return true;
+    const day = computeDayAvailability(
+      state.selectedDate,
+      scheduleConfig,
+      initialBusyIntervals,
+      initialBlockedRules,
+      effectiveNow
+    );
+    const matched = day.slots.find((s) => s.time === state.selectedTime);
+    return matched?.status === 'available';
+  }, [
+    state.selectedDate,
+    state.selectedTime,
+    effectiveNow,
+    scheduleConfig,
+    initialBusyIntervals,
+    initialBlockedRules,
+  ]);
+
+  const validation = useMemo(() => {
+    if (baseValidation.isValid && !slotStillAvailable) {
+      return {
+        ...baseValidation,
+        isValid: false,
+        slotValid: false,
+        firstErrorField: 'slot' as const,
+        errorMsg:
+          'El horario seleccionado ya no cumple la antelación mínima o fue ocupado. Elige otro turno disponible.',
+      };
+    }
+    return baseValidation;
+  }, [baseValidation, slotStillAvailable]);
 
   const triggerToast = (msg: string) => {
     setToastMsg(msg);
@@ -299,7 +370,7 @@ export function CotizadorApp({
           scheduleConfig={scheduleConfig}
           busyIntervals={initialBusyIntervals}
           blockedRules={initialBlockedRules}
-          nowUtc={nowUtc}
+          nowUtc={effectiveNow}
           nameInputRef={nameInputRef}
           phoneInputRef={phoneInputRef}
           onSelectDate={(date) => dispatch({ type: 'SELECT_DATE', date })}

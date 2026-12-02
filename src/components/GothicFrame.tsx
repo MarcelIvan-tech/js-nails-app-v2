@@ -12,8 +12,8 @@ function UpperWingPairSVG({ compact }: { compact: boolean }) {
       viewBox="0 0 960 112"
       preserveAspectRatio="xMidYMin meet"
       aria-hidden="true"
-      className={`w-full max-w-5xl mx-auto transition-transform duration-300 ease-out pointer-events-none select-none ${
-        compact ? 'scale-y-90' : 'scale-y-100'
+      className={`w-full max-w-5xl mx-auto transition-transform duration-200 ease-out pointer-events-none select-none ${
+        compact ? 'scale-95' : 'scale-100'
       }`}
     >
       <defs>
@@ -45,7 +45,6 @@ function UpperWingPairSVG({ compact }: { compact: boolean }) {
           strokeWidth="2.1"
           strokeLinejoin="round"
         />
-        {/* Wing bone ribs & web accent */}
         <path
           d="M 404 38 C 320 26, 220 34, 130 94 M 392 46 C 330 42, 290 56, 260 90 M 384 54 C 365 56, 355 66, 348 72"
           fill="none"
@@ -117,7 +116,6 @@ function BottomWingPairSVG() {
         </linearGradient>
       </defs>
 
-      {/* Bottom Left Mirrored Bat Wing */}
       <g className="wing-group-bottom-left">
         <path
           d="M 416 62 C 345 84, 215 86, 48 76 C 95 54, 118 28, 130 6 C 175 30, 225 28, 260 10 C 292 34, 345 34, 388 22 C 400 38, 410 50, 416 62 Z"
@@ -128,7 +126,6 @@ function BottomWingPairSVG() {
         />
       </g>
 
-      {/* Bottom Right Mirrored Bat Wing */}
       <g className="wing-group-bottom-right">
         <path
           d="M 544 62 C 615 84, 745 86, 912 76 C 865 54, 842 28, 830 6 C 785 30, 735 28, 700 10 C 668 34, 615 34, 572 22 C 560 38, 550 50, 544 62 Z"
@@ -139,7 +136,6 @@ function BottomWingPairSVG() {
         />
       </g>
 
-      {/* Center Crest */}
       <path
         d="M 416 64 C 446 74, 466 78, 480 86 C 494 78, 514 74, 544 64 L 534 46 C 510 54, 492 56, 480 60 C 468 56, 450 54, 426 46 Z"
         fill="#0d0a17"
@@ -171,14 +167,12 @@ function SideFiligreeRail({ side }: { side: 'left' | 'right' }) {
             <stop offset="100%" stopColor="#a78bfa" stopOpacity="0.85" />
           </linearGradient>
         </defs>
-        {/* Outer thorny border spine */}
         <path
           d="M 8 0 L 8 800 M 14 20 C 26 60, 4 100, 14 140 C 26 180, 4 220, 14 260 C 26 300, 4 340, 14 380 C 26 420, 4 460, 14 500 C 26 540, 4 580, 14 620 C 26 660, 4 700, 14 740 L 14 800"
           fill="none"
           stroke={`url(#railGrad-${side})`}
           strokeWidth="1.8"
         />
-        {/* Mid-rail gothic skull / crest medallion */}
         <g transform="translate(4, 380)">
           <path
             d="M 12 2 C 20 2, 24 9, 24 17 C 24 23, 20 26, 18 29 L 18 35 L 6 35 L 6 29 C 4 26, 0 23, 0 17 C 0 9, 4 2, 12 2 Z"
@@ -200,7 +194,8 @@ export function GothicFrame({ children }: GothicFrameProps) {
 
   useEffect(() => {
     const onScroll = () => {
-      setCompact(window.scrollY > 28);
+      const y = window.scrollY;
+      setCompact((prev) => (prev ? y > 16 : y > 48));
     };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -209,7 +204,7 @@ export function GothicFrame({ children }: GothicFrameProps) {
 
   return (
     <div className="relative min-h-screen overflow-x-clip">
-      {/* Dark Victorian Damask Background with subtle lilac obsidian veil (no background-attachment: fixed) */}
+      {/* Dark Victorian Damask Background with subtle lilac obsidian veil */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-goth-950"
@@ -230,43 +225,38 @@ export function GothicFrame({ children }: GothicFrameProps) {
         />
       </div>
 
-      {/* Left & Right Ornamental Gothic Frame Rails */}
       <SideFiligreeRail side="left" />
       <SideFiligreeRail side="right" />
 
-      {/* Sticky Top Frame with JS Nails Logo Centered Between Animated HD Wings */}
-      <header
-        className={`sticky top-0 z-40 w-full border-b border-lilac-500/25 bg-goth-950/92 backdrop-blur-md transition-[padding] duration-200 ease-out ${
-          compact ? 'py-1.5 sm:py-2' : 'py-2.5 sm:py-3.5'
-        }`}
-      >
+      {/* Constant-height Sticky Header (GPU transform/opacity only -> zero scroll jump) */}
+      <header className="sticky top-0 z-40 w-full py-2 sm:py-2.5 border-b border-lilac-500/25 bg-goth-950/92 backdrop-blur-md">
         <div className="relative max-w-5xl mx-auto px-4 sm:px-8 flex flex-col items-center justify-center">
           <div className="relative w-full flex items-center justify-center">
             <UpperWingPairSVG compact={compact} />
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span
-                className={`font-gothic text-metallic-lilac tracking-wide drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] transition-transform duration-200 ${
-                  compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-5xl'
-                }`}
-              >
+            <div
+              className={`absolute inset-0 flex flex-col items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
+                compact ? 'scale-90' : 'scale-100'
+              }`}
+            >
+              <span className="font-gothic text-metallic-lilac tracking-wide drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] text-3xl sm:text-5xl">
                 JS Nails
               </span>
-              {!compact && (
-                <span className="hidden sm:inline-block text-[10px] font-luxury tracking-[0.26em] text-slate-300/90 uppercase mt-0.5">
-                  Cotizador Digital & Agenda Oficial
-                </span>
-              )}
+              <span
+                className={`hidden sm:inline-block text-[10px] font-luxury tracking-[0.26em] text-slate-300/90 uppercase mt-0.5 transition-opacity duration-200 ${
+                  compact ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                Cotizador Digital & Agenda Oficial
+              </span>
             </div>
           </div>
         </div>
       </header>
 
-      {/* Main Content Well inside the Frame */}
       <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-8 lg:px-10 pt-5 pb-36 lg:pb-24">
         {children}
       </div>
 
-      {/* Bottom Ornamental Animated Bat Wings (Desktop & above Mobile Floating Bar cleanly) */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-x-0 bottom-[66px] lg:bottom-0 z-30 px-2 sm:px-8"

@@ -43,7 +43,7 @@ interface StepBookingCalendarProps {
   scheduleConfig?: StudioScheduleConfig;
   busyIntervals?: BusyInterval[];
   blockedRules?: BlockedRule[];
-  nowUtc?: Date;
+  nowUtc: Date | null;
   nameInputRef: React.RefObject<HTMLInputElement | null>;
   phoneInputRef: React.RefObject<HTMLInputElement | null>;
   onSelectDate: (date: string) => void;
@@ -94,24 +94,42 @@ export function StepBookingCalendar({
   onCopySummary,
   onReset,
 }: StepBookingCalendarProps) {
-  const initialCdmx = useMemo(() => getMexicoCityNow(nowUtc), [nowUtc]);
-  const [initY, initM] = initialCdmx.dateStr.split('-').map(Number);
+  const [monthOffset, setMonthOffset] = useState(0);
 
-  const [viewYear, setViewYear] = useState(initY);
-  const [viewMonth0, setViewMonth0] = useState(initM - 1);
+  const effectiveNow = nowUtc;
+  const baseYearMonth = useMemo(() => {
+    if (!effectiveNow) return null;
+    const cdmx = getMexicoCityNow(effectiveNow);
+    const [y, m] = cdmx.dateStr.split('-').map(Number);
+    return { year: y, month0: m - 1 };
+  }, [effectiveNow]);
 
-  const monthDays = useMemo(
-    () =>
-      computeMonthAvailability(
-        viewYear,
-        viewMonth0,
-        scheduleConfig,
-        busyIntervals,
-        blockedRules,
-        nowUtc
-      ),
-    [viewYear, viewMonth0, scheduleConfig, busyIntervals, blockedRules, nowUtc]
-  );
+  const { viewYear, viewMonth0 } = useMemo(() => {
+    if (!baseYearMonth) return { viewYear: 2026, month0: 11, viewMonth0: 11 };
+    const totalMonths = baseYearMonth.year * 12 + baseYearMonth.month0 + monthOffset;
+    const y = Math.floor(totalMonths / 12);
+    const m0 = totalMonths % 12;
+    return { viewYear: y, viewMonth0: m0 };
+  }, [baseYearMonth, monthOffset]);
+
+  const monthDays = useMemo(() => {
+    if (!effectiveNow) return [];
+    return computeMonthAvailability(
+      viewYear,
+      viewMonth0,
+      scheduleConfig,
+      busyIntervals,
+      blockedRules,
+      effectiveNow
+    );
+  }, [
+    effectiveNow,
+    viewYear,
+    viewMonth0,
+    scheduleConfig,
+    busyIntervals,
+    blockedRules,
+  ]);
 
   // Leading empty cells for Monday-first grid (0=Sun -> 6, 1=Mon -> 0)
   const firstDayOfWeek = monthDays[0]?.dayOfWeek ?? 1;
@@ -123,21 +141,11 @@ export function StepBookingCalendar({
   );
 
   const handlePrevMonth = () => {
-    if (viewMonth0 === 0) {
-      setViewYear((y) => y - 1);
-      setViewMonth0(11);
-    } else {
-      setViewMonth0((m) => m - 1);
-    }
+    setMonthOffset((prev) => Math.max(0, prev - 1));
   };
 
   const handleNextMonth = () => {
-    if (viewMonth0 === 11) {
-      setViewYear((y) => y + 1);
-      setViewMonth0(0);
-    } else {
-      setViewMonth0((m) => m + 1);
-    }
+    setMonthOffset((prev) => Math.min(3, prev + 1));
   };
 
   return (
@@ -216,42 +224,48 @@ export function StepBookingCalendar({
           </div>
 
           {/* Calendar Day Cells */}
-          <div className="grid grid-cols-7 gap-1.5">
-            {Array.from({ length: leadingEmpty }, (_, i) => (
-              <div key={`empty-${i}`} className="h-9 sm:h-10" />
-            ))}
+          {!effectiveNow ? (
+            <div className="py-10 text-center text-xs text-slate-400 font-mono">
+              Cargando calendario en tiempo real...
+            </div>
+          ) : (
+            <div className="grid grid-cols-7 gap-1.5">
+              {Array.from({ length: leadingEmpty }, (_, i) => (
+                <div key={`empty-${i}`} className="h-9 sm:h-10" />
+              ))}
 
-            {monthDays.map((day) => {
-              const dayNum = Number(day.date.split('-')[2]);
-              const isSelected = selectedDate === day.date;
-              const hasFreeSlots = day.slots.some((s) => s.status === 'available');
-              const isDisabled =
-                !day.isWorkingDay ||
-                day.slots.every((s) => s.reasonCode === 'out_of_range');
+              {monthDays.map((day) => {
+                const dayNum = Number(day.date.split('-')[2]);
+                const isSelected = selectedDate === day.date;
+                const hasFreeSlots = day.slots.some((s) => s.status === 'available');
+                const isDisabled =
+                  !day.isWorkingDay ||
+                  day.slots.every((s) => s.reasonCode === 'out_of_range');
 
-              return (
-                <button
-                  key={day.date}
-                  type="button"
-                  disabled={isDisabled}
-                  aria-label={`${day.date} ${hasFreeSlots ? 'disponible' : 'no disponible'}`}
-                  aria-pressed={isSelected}
-                  onClick={() => onSelectDate(day.date)}
-                  className={`h-9 sm:h-10 rounded-full text-xs font-mono font-semibold flex items-center justify-center border transition-[background-color,border-color,color,transform] duration-150 active:scale-95 ${
-                    isSelected
-                      ? 'bg-lilac-500 text-goth-950 border-lilac-200 font-black shadow-[0_0_16px_rgba(167,139,250,0.6)] cursor-pointer'
-                      : isDisabled
-                      ? 'bg-transparent border-transparent text-slate-600 cursor-not-allowed opacity-45'
-                      : hasFreeSlots
-                      ? 'bg-goth-850/90 border-slate-700/80 text-slate-100 hover:border-lilac-400 hover:bg-lilac-600/20 cursor-pointer'
-                      : 'bg-rose-950/35 border-rose-500/40 text-rose-300 cursor-pointer'
-                  }`}
-                >
-                  {dayNum}
-                </button>
-              );
-            })}
-          </div>
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    disabled={isDisabled}
+                    aria-label={`${day.date} ${hasFreeSlots ? 'disponible' : 'no disponible'}`}
+                    aria-pressed={isSelected}
+                    onClick={() => onSelectDate(day.date)}
+                    className={`h-9 sm:h-10 rounded-full text-xs font-mono font-semibold flex items-center justify-center border transition-[background-color,border-color,color,transform] duration-150 active:scale-95 ${
+                      isSelected
+                        ? 'bg-lilac-500 text-goth-950 border-lilac-200 font-black shadow-[0_0_16px_rgba(167,139,250,0.6)] cursor-pointer'
+                        : isDisabled
+                        ? 'bg-transparent border-transparent text-slate-600 cursor-not-allowed opacity-45'
+                        : hasFreeSlots
+                        ? 'bg-goth-850/90 border-slate-700/80 text-slate-100 hover:border-lilac-400 hover:bg-lilac-600/20 cursor-pointer'
+                        : 'bg-rose-950/35 border-rose-500/40 text-rose-300 cursor-pointer'
+                    }`}
+                  >
+                    {dayNum}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* 3 Fixed Time Slots for Selected Day */}
           <div className="mt-5 pt-4 border-t border-goth-700/70">

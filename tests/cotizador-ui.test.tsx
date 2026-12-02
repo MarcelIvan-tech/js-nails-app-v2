@@ -155,4 +155,64 @@ describe('CotizadorApp — Integración completa de 5 pasos y corrección de bug
     expect(decoded).toContain('1:00 PM');
     expect(decoded).toContain('$250 MXN');
   });
+
+  it('permite seleccionar y deseleccionar tarjeta de extensión con botón accesible (aria-pressed)', async () => {
+    const user = userEvent.setup();
+    render(<CotizadorApp nowUtc={fixedNowUtc} />);
+
+    await user.click(screen.getByRole('tab', { name: /^Soft Gel$/i }));
+
+    const extToggleBtn = screen.getByRole('button', {
+      name: /Soft Gel con Refuerzo - Largo #1/i,
+    });
+    expect(extToggleBtn).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(extToggleBtn);
+    expect(extToggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('ticket-total')).toHaveTextContent('$200 MXN');
+
+    await user.click(extToggleBtn);
+    expect(extToggleBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('ticket-total')).toHaveTextContent('$0 MXN');
+  });
+
+  it('mantiene inert en el Mobile Drawer cerrado y lo retira al abrirlo', async () => {
+    const user = userEvent.setup();
+    render(<CotizadorApp nowUtc={fixedNowUtc} />);
+
+    const drawer = screen.getByTestId('mobile-drawer');
+    expect(drawer).toHaveAttribute('aria-hidden', 'true');
+    expect(drawer).toHaveAttribute('inert');
+
+    await user.click(screen.getByRole('button', { name: /Ver Ticket/i }));
+    expect(drawer).toHaveAttribute('aria-hidden', 'false');
+    expect(drawer).not.toHaveAttribute('inert');
+  });
+
+  it('mantiene cabecera sticky sin transición de padding que provoque saltos de scroll', () => {
+    render(<CotizadorApp nowUtc={fixedNowUtc} />);
+    const header = screen.getByRole('banner');
+    expect(header.className).not.toContain('transition-[padding]');
+  });
+
+  it('bloquea envío si el turno seleccionado dejó de estar disponible al cruzar el límite de 3 horas', async () => {
+    const user = userEvent.setup();
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    // 07:00:00 CDMX -> 10:00 AM disponible inicialmente
+    const { rerender } = render(
+      <CotizadorApp nowUtc={new Date('2026-12-07T13:00:00.000Z')} />
+    );
+
+    await user.click(screen.getByRole('button', { name: /Gel semipermanente/i }));
+    await user.click(screen.getByRole('button', { name: /2026-12-07/i }));
+    await user.click(screen.getByRole('button', { name: /10:00 AM/i }));
+    await user.type(screen.getByLabelText(/Nombre de la clienta/i), 'Mariana López');
+    await user.type(screen.getByLabelText(/Tu WhatsApp/i), '2711045293');
+
+    // Avanza el reloj a 07:05:00 CDMX -> 10:00 AM ya no cumple las 3h mínimas
+    rerender(<CotizadorApp nowUtc={new Date('2026-12-07T13:05:00.000Z')} />);
+    await user.click(screen.getByTestId('btn-whatsapp-send'));
+
+    expect(openSpy).not.toHaveBeenCalled();
+  });
 });

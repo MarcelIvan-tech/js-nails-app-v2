@@ -225,8 +225,9 @@ export function StepBookingCalendar({
               const dayNum = Number(day.date.split('-')[2]);
               const isSelected = selectedDate === day.date;
               const hasFreeSlots = day.slots.some((s) => s.status === 'available');
-              const isRestDay = !day.isWorkingDay;
-              const isDisabled = !day.isBookable && isRestDay ? true : !day.isWorkingDay || day.slots.every((s) => s.reasonCode === 'out_of_range');
+              const isDisabled =
+                !day.isWorkingDay ||
+                day.slots.every((s) => s.reasonCode === 'out_of_range');
 
               return (
                 <button
@@ -311,7 +312,7 @@ export function StepBookingCalendar({
               </div>
             ) : (
               <div className="rounded-xl border border-dashed border-slate-700/80 bg-goth-950/50 py-3 px-4 text-center text-xs text-slate-400">
-                Los horarios disponibles (`10:00 AM`, `1:00 PM`, `5:00 PM`) aparecerán al tocar una fecha.
+                Los horarios disponibles (10:00 AM, 1:00 PM, 5:00 PM) aparecerán al tocar una fecha.
               </div>
             )}
           </div>

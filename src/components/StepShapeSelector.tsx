@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { CheckCircle2, Circle } from 'lucide-react';
 import { SHAPES_DATABASE } from '@/lib/catalog';
 import type { ShapeId } from '@/lib/types';
@@ -77,11 +78,12 @@ export function StepShapeSelector({
               </div>
 
               <div className="w-16 h-20 rounded-2xl bg-goth-950/80 border border-lilac-500/20 flex items-center justify-center p-1.5 overflow-hidden">
-                <img
+                <Image
                   src={item.imageSrc}
                   alt={item.name}
+                  width={64}
+                  height={80}
                   className="w-full h-full object-contain"
-                  loading="lazy"
                 />
               </div>
 

@@ -111,7 +111,7 @@ export function StepDecorations({
               as="div"
               active={isActive}
               className="min-h-[290px] sm:min-h-[305px]"
-              innerClassName="p-2.5 pt-3.5 pb-3 sm:p-3 gap-1.5 justify-center"
+              innerClassName="px-4 py-4 sm:p-4 gap-1.5 justify-center"
             >
               <span className="w-10 h-10 rounded-2xl bg-lilac-950/85 border border-lilac-500/40 flex items-center justify-center text-lilac-300 flex-shrink-0">
                 <ServiceIcon iconKey={item.iconKey} className="w-4 h-4" />

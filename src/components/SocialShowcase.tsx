@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { ExternalLink, MapPin, Share2 } from 'lucide-react';
 
 function InstagramMark({ className = 'w-5 h-5' }: { className?: string }) {
@@ -34,9 +35,11 @@ export function SocialShowcase() {
       <section className="glass-panel rounded-3xl p-5 sm:p-7">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pb-5 border-b border-goth-700/70 text-center sm:text-left">
           <div className="flex items-center gap-3">
-            <img
+            <Image
               src="/assets/instagram/profile-pic.jpg"
               alt="JS Nails @_j.s_nails_"
+              width={48}
+              height={48}
               className="w-12 h-12 rounded-full object-cover border-2 border-lilac-400"
             />
             <div>
@@ -86,10 +89,11 @@ export function SocialShowcase() {
               rel="noopener noreferrer"
               className="group relative aspect-square rounded-2xl overflow-hidden border border-lilac-500/20 bg-goth-900"
             >
-              <img
+              <Image
                 src={`/assets/instagram/post-${num}.webp`}
                 alt={`Trabajo JS Nails ${num}`}
-                loading="lazy"
+                width={320}
+                height={320}
                 className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
               />
             </a>

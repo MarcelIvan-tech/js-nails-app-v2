@@ -1,4 +1,11 @@
 import { NextResponse } from 'next/server';
+import { cdmxSlotStartUtcMs } from './availability';
+import {
+  createGoogleCalendarEvent,
+  deleteGoogleCalendarEvent,
+  fetchGoogleCalendarFreeBusy,
+  isGoogleCalendarConfigured,
+} from './google-calendar';
 import {
   DEFAULT_STUDIO_SETTINGS,
   type DbServiceRow,
@@ -11,8 +18,10 @@ import {
 import { createSupabaseServiceClient } from './supabase/server';
 import type {
   AppointmentBreakdown,
+  AppointmentRecord,
   AppointmentStatus,
   BaseCategory,
+  BusyInterval,
   DecorFilterCategory,
   ServiceStep,
 } from './types';
@@ -47,9 +56,74 @@ function mapSupabaseMutationError(err: { code?: string; message?: string }) {
   return null;
 }
 
+export interface AdminGoogleCalendarAdapter {
+  isConfigured: () => boolean;
+  fetchFreeBusy: (minIso: string, maxIso: string) => Promise<BusyInterval[]>;
+  createEvent: (appt: AppointmentRecord) => Promise<{ eventId: string }>;
+  deleteEvent: (eventId: string) => Promise<void>;
+}
+
+const DEFAULT_GCAL_ADAPTER: AdminGoogleCalendarAdapter = {
+  isConfigured: () => isGoogleCalendarConfigured(),
+  fetchFreeBusy: (minIso, maxIso) => fetchGoogleCalendarFreeBusy(minIso, maxIso),
+  createEvent: (appt) => createGoogleCalendarEvent(appt),
+  deleteEvent: (eventId) => deleteGoogleCalendarEvent(eventId),
+};
+
+async function checkGoogleSlotFree(
+  gcal: AdminGoogleCalendarAdapter,
+  appointmentDate: string,
+  timeSlot: string,
+  durationMinutes: number
+): Promise<{ ok: true } | { ok: false; response: NextResponse }> {
+  const startMs = cdmxSlotStartUtcMs(appointmentDate, timeSlot);
+  const endMs = startMs + Math.max(30, durationMinutes || 150) * 60_000;
+
+  let busy: BusyInterval[];
+  try {
+    busy = await gcal.fetchFreeBusy(
+      new Date(startMs).toISOString(),
+      new Date(endMs).toISOString()
+    );
+  } catch {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error:
+            'No se pudo verificar disponibilidad en Google Calendar. Intenta de nuevo en unos segundos.',
+        },
+        { status: 503 }
+      ),
+    };
+  }
+
+  const overlapped = busy.some((interval) => {
+    const bStart = new Date(interval.startIso).getTime();
+    const bEnd = new Date(interval.endIso).getTime();
+    return startMs < bEnd && endMs > bStart;
+  });
+
+  if (overlapped) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error:
+            'Ese horario ya está ocupado por un evento en Google Calendar. Elige otro horario libre.',
+        },
+        { status: 409 }
+      ),
+    };
+  }
+
+  return { ok: true };
+}
+
 export interface AdminApiDeps {
   requireAdmin?: () => Promise<AdminGuardResult>;
   getServiceClient?: () => ReturnType<typeof createSupabaseServiceClient>;
+  googleCalendar?: AdminGoogleCalendarAdapter;
 }
 
 async function authorizeAdmin(deps?: AdminApiDeps) {
@@ -145,6 +219,17 @@ export async function handleAdminCreateAppointment(
     decors: [],
   };
 
+  const gcal = deps?.googleCalendar ?? DEFAULT_GCAL_ADAPTER;
+  if (status === 'confirmed' && gcal.isConfigured()) {
+    const slotCheck = await checkGoogleSlotFree(
+      gcal,
+      appointmentDate,
+      timeSlot,
+      durationMinutes
+    );
+    if (!slotCheck.ok) return slotCheck.response;
+  }
+
   const { data, error } = await auth.db
     .from('appointments')
     .insert({
@@ -164,8 +249,8 @@ export async function handleAdminCreateAppointment(
     .select('*')
     .single();
 
-  if (error) {
-    if (error.code === '23505') {
+  if (error || !data) {
+    if (error?.code === '23505') {
       return NextResponse.json(
         {
           error:
@@ -178,6 +263,31 @@ export async function handleAdminCreateAppointment(
       { error: 'No se pudo crear la cita manual.' },
       { status: 500 }
     );
+  }
+
+  if (status === 'confirmed' && gcal.isConfigured()) {
+    try {
+      const { eventId } = await gcal.createEvent(data as AppointmentRecord);
+      const { data: syncedRow } = await auth.db
+        .from('appointments')
+        .update({ google_event_id: eventId })
+        .eq('id', data.id)
+        .select('*')
+        .single();
+      return NextResponse.json(
+        { appointment: syncedRow ?? { ...data, google_event_id: eventId } },
+        { status: 201 }
+      );
+    } catch {
+      await auth.db.from('appointments').delete().eq('id', data.id);
+      return NextResponse.json(
+        {
+          error:
+            'No se pudo crear el evento en Google Calendar. No se guardó la cita para evitar desincronización.',
+        },
+        { status: 503 }
+      );
+    }
   }
 
   return NextResponse.json({ appointment: data }, { status: 201 });
@@ -218,6 +328,63 @@ export async function handleAdminUpdateAppointment(
     );
   }
 
+  const gcal = deps?.googleCalendar ?? DEFAULT_GCAL_ADAPTER;
+  const needsGoogleConfirmSync =
+    patch.status === 'confirmed' && gcal.isConfigured();
+  const needsGoogleCancelSync =
+    patch.status === 'cancelled' && gcal.isConfigured();
+
+  let currentRow: AppointmentRecord | null = null;
+  if (needsGoogleConfirmSync || needsGoogleCancelSync) {
+    const { data: fetched, error: fetchErr } = await auth.db
+      .from('appointments')
+      .select('*')
+      .eq('id', id)
+      .single();
+
+    if (fetchErr || !fetched) {
+      if (fetchErr) {
+        const mapped = mapSupabaseMutationError(fetchErr);
+        if (mapped) return mapped;
+      }
+      return NextResponse.json(
+        { error: 'No se encontró la cita.' },
+        { status: 404 }
+      );
+    }
+    currentRow = fetched as AppointmentRecord;
+  }
+
+  const shouldCreateGoogleEvent =
+    needsGoogleConfirmSync &&
+    currentRow !== null &&
+    !(currentRow.status === 'confirmed' && currentRow.google_event_id);
+
+  if (shouldCreateGoogleEvent && currentRow) {
+    const slotCheck = await checkGoogleSlotFree(
+      gcal,
+      currentRow.appointment_date,
+      currentRow.time_slot,
+      currentRow.duration_minutes
+    );
+    if (!slotCheck.ok) return slotCheck.response;
+  }
+
+  if (needsGoogleCancelSync && currentRow?.google_event_id) {
+    try {
+      await gcal.deleteEvent(currentRow.google_event_id);
+    } catch {
+      return NextResponse.json(
+        {
+          error:
+            'No se pudo eliminar el evento de Google Calendar. Intenta cancelar nuevamente.',
+        },
+        { status: 503 }
+      );
+    }
+    patch.google_event_id = null;
+  }
+
   const { data, error } = await auth.db
     .from('appointments')
     .update(patch)
@@ -225,8 +392,8 @@ export async function handleAdminUpdateAppointment(
     .select('*')
     .single();
 
-  if (error) {
-    if (error.code === '23505') {
+  if (error || !data) {
+    if (error?.code === '23505') {
       return NextResponse.json(
         {
           error:
@@ -235,12 +402,44 @@ export async function handleAdminUpdateAppointment(
         { status: 409 }
       );
     }
-    const mapped = mapSupabaseMutationError(error);
-    if (mapped) return mapped;
+    if (error) {
+      const mapped = mapSupabaseMutationError(error);
+      if (mapped) return mapped;
+    }
     return NextResponse.json(
       { error: 'No se pudo actualizar la cita.' },
       { status: 500 }
     );
+  }
+
+  if (shouldCreateGoogleEvent && currentRow) {
+    try {
+      const { eventId } = await gcal.createEvent(data as AppointmentRecord);
+      const { data: syncedRow } = await auth.db
+        .from('appointments')
+        .update({ google_event_id: eventId })
+        .eq('id', id)
+        .select('*')
+        .single();
+      return NextResponse.json({
+        appointment: syncedRow ?? { ...data, google_event_id: eventId },
+      });
+    } catch {
+      await auth.db
+        .from('appointments')
+        .update({
+          status: currentRow.status,
+          notes: currentRow.notes,
+        })
+        .eq('id', id);
+      return NextResponse.json(
+        {
+          error:
+            'Falló la creación del evento en Google Calendar. Se revirtió la confirmación para evitar empalmes.',
+        },
+        { status: 503 }
+      );
+    }
   }
 
   return NextResponse.json({ appointment: data });

@@ -11,6 +11,10 @@ import {
   normalizePrivateKey,
   parseGoogleCalendarIds,
 } from '@/lib/google-calendar';
+import {
+  handleAdminCreateAppointment,
+  handleAdminUpdateAppointment,
+} from '@/lib/admin-api';
 import { computeDayAvailability, DEFAULT_SCHEDULE_CONFIG } from '@/lib/availability';
 import {
   confirmedAppointmentsToBusyIntervals,
@@ -324,5 +328,251 @@ describe('Google Calendar Zero-Dependency Client (Phase 3)', () => {
     });
     expect(api503.status).toBe(503);
     expect(confirmedAppointmentsToBusyIntervals([])).toEqual([]);
+  });
+
+  it('Admin confirm checks FreeBusy (409/503), creates Google event, rolls back DB if Google fails, and deletes event on cancel', async () => {
+    const okGuard = async () => ({
+      ok: true as const,
+      user: { id: 'admin-1', email: 'novia@jsnails.com' },
+    });
+
+    const pendingRow: AppointmentRecord = {
+      id: 'appt-sync-1',
+      folio: 'JSN-015',
+      client_name: 'Sofía Núñez',
+      client_phone: '2711045293',
+      appointment_date: '2026-12-07',
+      time_slot: '13:00',
+      duration_minutes: 150,
+      status: 'pending_deposit',
+      breakdown_json: {
+        shapeName: 'Almendra',
+        baseName: 'Gel semipermanente',
+        retiroName: null,
+        decors: [],
+      },
+      subtotal: 150,
+      deposit_amount: 50,
+      total: 150,
+      balance: 100,
+      google_event_id: null,
+      notes: '',
+      created_at: '2026-12-01T15:00:00.000Z',
+    };
+
+    // 1. Overlapped by personal Google Calendar event -> 409 without touching DB update
+    const overlapDb = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            single: async () => ({ data: pendingRow, error: null }),
+          }),
+        }),
+      }),
+    };
+    const res409 = await handleAdminUpdateAppointment(
+      pendingRow.id,
+      { status: 'confirmed' },
+      {
+        requireAdmin: okGuard,
+        getServiceClient: () => overlapDb as never,
+        googleCalendar: {
+          isConfigured: () => true,
+          fetchFreeBusy: async () => [
+            {
+              startIso: '2026-12-07T19:00:00.000Z', // 1:00 PM CDMX
+              endIso: '2026-12-07T20:00:00.000Z',
+            },
+          ],
+          createEvent: vi.fn(),
+          deleteEvent: vi.fn(),
+        },
+      }
+    );
+    expect(res409.status).toBe(409);
+
+    // 2. If createEvent throws after DB update, rollback DB status to pending_deposit and return 503
+    const updateCalls: Array<Record<string, unknown>> = [];
+    const rollbackDb = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            single: async () => ({ data: pendingRow, error: null }),
+          }),
+        }),
+        update: (patch: Record<string, unknown>) => {
+          updateCalls.push(patch);
+          return {
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: { ...pendingRow, ...patch },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        },
+      }),
+    };
+
+    const resRollback = await handleAdminUpdateAppointment(
+      pendingRow.id,
+      { status: 'confirmed' },
+      {
+        requireAdmin: okGuard,
+        getServiceClient: () => rollbackDb as never,
+        googleCalendar: {
+          isConfigured: () => true,
+          fetchFreeBusy: async () => [],
+          createEvent: async () => {
+            throw new Error('Google write failed');
+          },
+          deleteEvent: vi.fn(),
+        },
+      }
+    );
+    expect(resRollback.status).toBe(503);
+    expect(updateCalls).toEqual([
+      { status: 'confirmed' },
+      { status: 'pending_deposit', notes: '' },
+    ]);
+
+    // 3. Clean confirm saves google_event_id; cancel deletes Google event and clears google_event_id
+    const persistedPatches: Array<Record<string, unknown>> = [];
+    const happyDb = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            single: async () => ({ data: pendingRow, error: null }),
+          }),
+        }),
+        update: (patch: Record<string, unknown>) => {
+          persistedPatches.push(patch);
+          return {
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: { ...pendingRow, ...patch },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        },
+      }),
+    };
+
+    const createEventSpy = vi
+      .fn()
+      .mockResolvedValue({ eventId: 'gcal-evt-2026' });
+    const resConfirmOk = await handleAdminUpdateAppointment(
+      pendingRow.id,
+      { status: 'confirmed' },
+      {
+        requireAdmin: okGuard,
+        getServiceClient: () => happyDb as never,
+        googleCalendar: {
+          isConfigured: () => true,
+          fetchFreeBusy: async () => [],
+          createEvent: createEventSpy,
+          deleteEvent: vi.fn(),
+        },
+      }
+    );
+    expect(resConfirmOk.status).toBe(200);
+    const bodyOk = await resConfirmOk.json();
+    expect(bodyOk.appointment.google_event_id).toBe('gcal-evt-2026');
+    expect(persistedPatches).toContainEqual({ google_event_id: 'gcal-evt-2026' });
+
+    const deleteEventSpy = vi.fn().mockResolvedValue(undefined);
+    const confirmedRow = {
+      ...pendingRow,
+      status: 'confirmed' as const,
+      google_event_id: 'gcal-evt-2026',
+    };
+    const cancelPatches: Array<Record<string, unknown>> = [];
+    const cancelDb = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            single: async () => ({ data: confirmedRow, error: null }),
+          }),
+        }),
+        update: (patch: Record<string, unknown>) => {
+          cancelPatches.push(patch);
+          return {
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: { ...confirmedRow, ...patch },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        },
+      }),
+    };
+    const resCancel = await handleAdminUpdateAppointment(
+      confirmedRow.id,
+      { status: 'cancelled' },
+      {
+        requireAdmin: okGuard,
+        getServiceClient: () => cancelDb as never,
+        googleCalendar: {
+          isConfigured: () => true,
+          fetchFreeBusy: vi.fn(),
+          createEvent: vi.fn(),
+          deleteEvent: deleteEventSpy,
+        },
+      }
+    );
+    expect(resCancel.status).toBe(200);
+    expect(deleteEventSpy).toHaveBeenCalledWith('gcal-evt-2026');
+    expect(cancelPatches).toEqual([
+      { status: 'cancelled', google_event_id: null },
+    ]);
+
+    // 4. Manual confirmed appointment creates Google event and rolls back delete if Google fails
+    const deleteRowSpy = vi.fn().mockResolvedValue({ error: null });
+    const manualDb = {
+      from: () => ({
+        insert: () => ({
+          select: () => ({
+            single: async () => ({
+              data: { ...pendingRow, id: 'manual-9', status: 'confirmed' },
+              error: null,
+            }),
+          }),
+        }),
+        delete: () => ({
+          eq: deleteRowSpy,
+        }),
+      }),
+    };
+    const resManualFail = await handleAdminCreateAppointment(
+      {
+        clientName: 'Andrea Torres',
+        appointmentDate: '2026-12-09',
+        timeSlot: '10:00',
+        status: 'confirmed',
+        total: 300,
+      },
+      {
+        requireAdmin: okGuard,
+        getServiceClient: () => manualDb as never,
+        googleCalendar: {
+          isConfigured: () => true,
+          fetchFreeBusy: async () => [],
+          createEvent: async () => {
+            throw new Error('GCal error');
+          },
+          deleteEvent: vi.fn(),
+        },
+      }
+    );
+    expect(resManualFail.status).toBe(503);
+    expect(deleteRowSpy).toHaveBeenCalledWith('id', 'manual-9');
   });
 });

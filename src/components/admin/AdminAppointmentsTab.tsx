@@ -280,13 +280,18 @@ export function AdminAppointmentsTab({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="px-2 py-0.5 rounded-md bg-lilac-950 border border-lilac-500/40 text-lilac-200 font-mono text-[11px] font-bold">
                         #{appt.folio}
                       </span>
                       <strong className="text-sm text-white">
                         {appt.client_name}
                       </strong>
+                      {appt.google_event_id && (
+                        <span className="px-2 py-0.5 rounded-md bg-purple-950/80 border border-purple-400/40 text-purple-200 font-mono text-[10px]">
+                          Google Calendar ✓
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-slate-300 mt-1 flex flex-wrap items-center gap-3 font-mono">
                       <span className="flex items-center gap-1">

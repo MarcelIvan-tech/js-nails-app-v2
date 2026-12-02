@@ -16,7 +16,36 @@ import type {
   DecorFilterCategory,
   ServiceStep,
 } from './types';
-import { normalizePhone } from './validation';
+import {
+  isValidCalendarDate,
+  isValidTime24,
+  normalizePhone,
+} from './validation';
+
+const MAX_MONEY_MXN = 100_000;
+const ALLOWED_SUBCATEGORIES = new Set<Exclude<DecorFilterCategory, 'all'>>([
+  'efectos',
+  'charms',
+  'stickers',
+  'relieve',
+  'art',
+]);
+
+function mapSupabaseMutationError(err: { code?: string; message?: string }) {
+  if (err.code === 'PGRST116') {
+    return NextResponse.json(
+      { error: 'El registro solicitado no existe.' },
+      { status: 404 }
+    );
+  }
+  if (err.code === '22P02') {
+    return NextResponse.json(
+      { error: 'Identificador inválido.' },
+      { status: 400 }
+    );
+  }
+  return null;
+}
 
 export interface AdminApiDeps {
   requireAdmin?: () => Promise<AdminGuardResult>;
@@ -82,7 +111,10 @@ export async function handleAdminCreateAppointment(
   const normalizedPhone = normalizePhone(body.clientPhone ?? '');
   const status: AppointmentStatus =
     body.status === 'pending_deposit' ? 'pending_deposit' : 'confirmed';
-  const total = Math.max(0, Math.round(Number(body.total) || 0));
+  const rawTotal = Number(body.total);
+  const total = Number.isNaN(rawTotal)
+    ? 0
+    : Math.min(MAX_MONEY_MXN, Math.max(0, Math.round(rawTotal)));
   const rawDeposit =
     body.depositAmount !== undefined ? Number(body.depositAmount) : 50;
   const depositAmount = Number.isNaN(rawDeposit)
@@ -96,8 +128,9 @@ export async function handleAdminCreateAppointment(
 
   if (
     !clientName ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate) ||
-    !/^\d{2}:\d{2}$/.test(timeSlot)
+    clientName.length > 120 ||
+    !isValidCalendarDate(appointmentDate) ||
+    !isValidTime24(timeSlot)
   ) {
     return NextResponse.json(
       { error: 'Ingresa nombre, fecha (YYYY-MM-DD) y horario (HH:MM) válidos.' },
@@ -202,6 +235,8 @@ export async function handleAdminUpdateAppointment(
         { status: 409 }
       );
     }
+    const mapped = mapSupabaseMutationError(error);
+    if (mapped) return mapped;
     return NextResponse.json(
       { error: 'No se pudo actualizar la cita.' },
       { status: 500 }
@@ -268,9 +303,24 @@ export async function handleAdminCreateService(
   const price = Math.round(Number(body.price));
   const unit = (body.unit ?? '').trim() || 'Set completo';
 
-  if (!step || !CREATABLE_STEPS.includes(step) || !name || Number.isNaN(price) || price < 0) {
+  if (
+    !step ||
+    !CREATABLE_STEPS.includes(step) ||
+    !name ||
+    name.length > 140 ||
+    Number.isNaN(price) ||
+    price < 0 ||
+    price > MAX_MONEY_MXN
+  ) {
     return NextResponse.json(
       { error: 'Datos de servicio inválidos (categoría, nombre o precio).' },
+      { status: 400 }
+    );
+  }
+
+  if (step === 'decor' && body.subCategory && !ALLOWED_SUBCATEGORIES.has(body.subCategory)) {
+    return NextResponse.json(
+      { error: 'Subcategoría de decoración inválida.' },
       { status: 400 }
     );
   }
@@ -283,7 +333,10 @@ export async function handleAdminCreateService(
       : step === 'retiro'
       ? 'RET'
       : 'DEC';
-  const code = `${prefix}-${Date.now().toString().slice(-6)}`;
+  const code = `${prefix}-${Date.now().toString().slice(-6)}-${Math.random()
+    .toString(36)
+    .slice(2, 5)
+    .toUpperCase()}`;
   const subCategory =
     step === 'decor' ? body.subCategory ?? 'efectos' : null;
   const pricingMode = step === 'decor' ? 'per_unit' : 'fixed';
@@ -347,7 +400,7 @@ export async function handleAdminUpdateService(
   }
   if (body.price !== undefined) {
     const num = Math.round(Number(body.price));
-    if (Number.isNaN(num) || num < 0) {
+    if (Number.isNaN(num) || num < 0 || num > MAX_MONEY_MXN) {
       return NextResponse.json(
         { error: 'Precio inválido.' },
         { status: 400 }
@@ -562,13 +615,13 @@ export async function handleAdminCreateBlockedDate(
 
   const date = (body.date ?? '').trim();
   const timeSlot = body.timeSlot ? body.timeSlot.trim() : null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (!isValidCalendarDate(date)) {
     return NextResponse.json(
       { error: 'Fecha inválida (YYYY-MM-DD).' },
       { status: 400 }
     );
   }
-  if (timeSlot && !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeSlot)) {
+  if (timeSlot && !isValidTime24(timeSlot)) {
     return NextResponse.json(
       { error: 'Horario inválido (HH:MM).' },
       { status: 400 }
@@ -730,8 +783,9 @@ export async function handleAdminUploadGalleryPhoto(
     .single();
 
   if (error || !data) {
+    await auth.db.storage.from('gallery').remove([storagePath]);
     return NextResponse.json(
-      { error: 'Se subió la imagen, pero falló el registro en galería.' },
+      { error: 'No se pudo registrar la foto en galería.' },
       { status: 500 }
     );
   }
@@ -767,6 +821,13 @@ export async function handleAdminUpdateGalleryPhoto(
     patch.is_visible = body.isVisible;
   }
 
+  if (Object.keys(patch).length === 0) {
+    return NextResponse.json(
+      { error: 'No se enviaron cambios válidos.' },
+      { status: 400 }
+    );
+  }
+
   const { data, error } = await auth.db
     .from('gallery_photos')
     .update(patch)
@@ -775,6 +836,10 @@ export async function handleAdminUpdateGalleryPhoto(
     .single();
 
   if (error || !data) {
+    if (error) {
+      const mapped = mapSupabaseMutationError(error);
+      if (mapped) return mapped;
+    }
     return NextResponse.json(
       { error: 'No se pudo actualizar la foto.' },
       { status: 500 }

@@ -29,7 +29,11 @@ import type {
   ShapeId,
   StudioSettings,
 } from './types';
-import { validateClientForm } from './validation';
+import {
+  isValidCalendarDate,
+  isValidTime24,
+  validateClientForm,
+} from './validation';
 
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   ...DEFAULT_SCHEDULE_CONFIG,
@@ -98,7 +102,7 @@ export function confirmedAppointmentsToBusyIntervals(
   });
 }
 
-function mapDbSettingsRow(row: {
+export function mapDbSettingsRow(row: {
   working_days?: number[] | null;
   time_slots?: string[] | null;
   slot_duration_minutes?: number | null;
@@ -109,10 +113,9 @@ function mapDbSettingsRow(row: {
 } | null): StudioSettings {
   if (!row) return DEFAULT_STUDIO_SETTINGS;
   return {
-    workingDays:
-      Array.isArray(row.working_days) && row.working_days.length > 0
-        ? row.working_days
-        : DEFAULT_STUDIO_SETTINGS.workingDays,
+    workingDays: Array.isArray(row.working_days)
+      ? row.working_days
+      : DEFAULT_STUDIO_SETTINGS.workingDays,
     timeSlots:
       Array.isArray(row.time_slots) && row.time_slots.length > 0
         ? row.time_slots
@@ -144,7 +147,9 @@ export interface PublicStudioBootstrap {
   blockedRules: BlockedRule[];
 }
 
-export async function loadPublicStudioBootstrap(): Promise<PublicStudioBootstrap> {
+export async function loadPublicStudioBootstrap(options?: {
+  throwOnDbError?: boolean;
+}): Promise<PublicStudioBootstrap> {
   if (!isSupabaseConfigured() || !isSupabaseAdminConfigured()) {
     return {
       servicesCatalog: SERVICES_DATABASE,
@@ -191,6 +196,15 @@ export async function loadPublicStudioBootstrap(): Promise<PublicStudioBootstrap
           .order('sort_order', { ascending: true }),
       ]);
 
+    if (
+      servicesRes.error ||
+      settingsRes.error ||
+      blockedRes.error ||
+      apptsRes.error
+    ) {
+      throw new Error('Supabase availability query failed.');
+    }
+
     const servicesCatalog: Record<string, ServiceItem> =
       servicesRes.data && servicesRes.data.length > 0
         ? Object.fromEntries(
@@ -214,7 +228,7 @@ export async function loadPublicStudioBootstrap(): Promise<PublicStudioBootstrap
     );
 
     const galleryPhotos: GalleryPhoto[] =
-      galleryRes.data && galleryRes.data.length > 0
+      !galleryRes.error && galleryRes.data && galleryRes.data.length > 0
         ? galleryRes.data.map((g) => ({
             id: g.id,
             imageUrl: g.image_url,
@@ -232,7 +246,10 @@ export async function loadPublicStudioBootstrap(): Promise<PublicStudioBootstrap
       busyIntervals,
       blockedRules,
     };
-  } catch {
+  } catch (err) {
+    if (options?.throwOnDbError) {
+      throw err;
+    }
     return {
       servicesCatalog: SERVICES_DATABASE,
       studioSettings: DEFAULT_STUDIO_SETTINGS,
@@ -287,16 +304,25 @@ export async function handleGetAvailability(
   let blockedRules: BlockedRule[] = [];
   let busyIntervals: BusyInterval[] = [];
 
-  if (deps?.loadAvailabilityInputs) {
-    const loaded = await deps.loadAvailabilityInputs();
-    settings = loaded.settings;
-    blockedRules = loaded.blockedRules;
-    busyIntervals = loaded.busyIntervals;
-  } else {
-    const bootstrap = await loadPublicStudioBootstrap();
-    settings = bootstrap.studioSettings;
-    blockedRules = bootstrap.blockedRules;
-    busyIntervals = bootstrap.busyIntervals;
+  try {
+    if (deps?.loadAvailabilityInputs) {
+      const loaded = await deps.loadAvailabilityInputs();
+      settings = loaded.settings;
+      blockedRules = loaded.blockedRules;
+      busyIntervals = loaded.busyIntervals;
+    } else {
+      const bootstrap = await loadPublicStudioBootstrap({
+        throwOnDbError: true,
+      });
+      settings = bootstrap.studioSettings;
+      blockedRules = bootstrap.blockedRules;
+      busyIntervals = bootstrap.busyIntervals;
+    }
+  } catch {
+    return NextResponse.json(
+      { error: 'No se pudo consultar la disponibilidad en este momento.' },
+      { status: 503 }
+    );
   }
 
   const days = computeMonthAvailability(
@@ -367,6 +393,13 @@ export async function handlePostAppointment(
   payload: PostAppointmentPayload,
   deps?: PostAppointmentDeps
 ): Promise<NextResponse> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return NextResponse.json(
+      { error: 'Formato de solicitud inválido.' },
+      { status: 400 }
+    );
+  }
+
   const nowUtc = deps?.nowUtc ?? new Date();
   const isPersisted =
     deps?.isPersisted ??
@@ -377,28 +410,49 @@ export async function handlePostAppointment(
   let blockedRules: BlockedRule[] = [];
   let busyIntervals: BusyInterval[] = [];
 
-  if (deps?.loadBookingContext) {
-    const ctx = await deps.loadBookingContext();
-    catalog = ctx.catalog ?? SERVICES_DATABASE;
-    settings = ctx.settings;
-    blockedRules = ctx.blockedRules;
-    busyIntervals = ctx.busyIntervals;
-  } else {
-    const bootstrap = await loadPublicStudioBootstrap();
-    catalog = bootstrap.servicesCatalog;
-    settings = bootstrap.studioSettings;
-    blockedRules = bootstrap.blockedRules;
-    busyIntervals = bootstrap.busyIntervals;
+  try {
+    if (deps?.loadBookingContext) {
+      const ctx = await deps.loadBookingContext();
+      catalog = ctx.catalog ?? SERVICES_DATABASE;
+      settings = ctx.settings;
+      blockedRules = ctx.blockedRules;
+      busyIntervals = ctx.busyIntervals;
+    } else {
+      const bootstrap = await loadPublicStudioBootstrap({
+        throwOnDbError: true,
+      });
+      catalog = bootstrap.servicesCatalog;
+      settings = bootstrap.studioSettings;
+      blockedRules = bootstrap.blockedRules;
+      busyIntervals = bootstrap.busyIntervals;
+    }
+  } catch {
+    return NextResponse.json(
+      { error: 'No se pudo verificar disponibilidad de agenda. Intenta nuevamente.' },
+      { status: 503 }
+    );
   }
 
-  const shapeId = payload.shapeId ?? null;
-  const baseId = payload.baseId ?? null;
-  const retiroId = payload.retiroId ?? 'RET-000';
-  const decorations = payload.decorations ?? {};
-  const appointmentDate = (payload.appointmentDate ?? '').trim();
-  const timeSlot = (payload.timeSlot ?? '').trim();
-  const clientName = (payload.clientName ?? '').trim();
-  const clientPhone = payload.clientPhone ?? '';
+  const shapeId = typeof payload.shapeId === 'string' ? payload.shapeId : null;
+  const baseId = typeof payload.baseId === 'string' ? payload.baseId : null;
+  const retiroId =
+    typeof payload.retiroId === 'string' ? payload.retiroId : 'RET-000';
+  const decorations =
+    payload.decorations &&
+    typeof payload.decorations === 'object' &&
+    !Array.isArray(payload.decorations)
+      ? payload.decorations
+      : {};
+  const appointmentDate =
+    typeof payload.appointmentDate === 'string'
+      ? payload.appointmentDate.trim()
+      : '';
+  const timeSlot =
+    typeof payload.timeSlot === 'string' ? payload.timeSlot.trim() : '';
+  const clientName =
+    typeof payload.clientName === 'string' ? payload.clientName.trim() : '';
+  const clientPhone =
+    typeof payload.clientPhone === 'string' ? payload.clientPhone : '';
 
   const validation = validateClientForm(
     {
@@ -418,9 +472,9 @@ export async function handlePostAppointment(
     );
   }
 
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)) {
+  if (!isValidCalendarDate(appointmentDate) || !isValidTime24(timeSlot)) {
     return NextResponse.json(
-      { error: 'Fecha de cita inválida.' },
+      { error: 'Fecha o horario de cita inválido.' },
       { status: 400 }
     );
   }

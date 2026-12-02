@@ -49,6 +49,7 @@ describe('Admin allowlist & fail-closed security', () => {
   it('requireAdminSession returns 401 when unauthenticated', async () => {
     const res = await requireAdminSession({
       isConfigured: () => true,
+      isAdminConfigured: () => true,
       getServerClient: async () =>
         ({
           auth: {
@@ -66,6 +67,7 @@ describe('Admin allowlist & fail-closed security', () => {
   it('requireAdminSession returns 403 when authenticated user is NOT in ADMIN_ALLOWED_EMAILS', async () => {
     const res = await requireAdminSession({
       isConfigured: () => true,
+      isAdminConfigured: () => true,
       getServerClient: async () =>
         ({
           auth: {
@@ -86,6 +88,7 @@ describe('Admin allowlist & fail-closed security', () => {
   it('requireAdminSession returns ok: true for authorized admin email', async () => {
     const res = await requireAdminSession({
       isConfigured: () => true,
+      isAdminConfigured: () => true,
       getServerClient: async () =>
         ({
           auth: {

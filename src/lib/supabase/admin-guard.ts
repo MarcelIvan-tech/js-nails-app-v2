@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   isAllowedAdminEmail,
+  isSupabaseAdminConfigured,
   isSupabaseConfigured,
 } from '@/lib/admin-auth';
 import { createSupabaseServerClient } from './server';
@@ -11,6 +12,7 @@ export type AdminGuardResult =
 
 export interface AdminGuardDeps {
   isConfigured?: () => boolean;
+  isAdminConfigured?: () => boolean;
   getServerClient?: () => Promise<Awaited<ReturnType<typeof createSupabaseServerClient>>>;
   allowedEmailsRaw?: string;
 }
@@ -19,7 +21,9 @@ export async function requireAdminSession(
   deps?: AdminGuardDeps
 ): Promise<AdminGuardResult> {
   const isConfigured = deps?.isConfigured ?? isSupabaseConfigured;
-  if (!isConfigured()) {
+  const isAdminConfigured =
+    deps?.isAdminConfigured ?? isSupabaseAdminConfigured;
+  if (!isConfigured() || !isAdminConfigured()) {
     return {
       ok: false,
       status: 503,
@@ -96,6 +100,12 @@ export async function handleAdminLoginRequest(
   payload: { email?: string; password?: string },
   deps?: AdminGuardDeps
 ): Promise<NextResponse> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return NextResponse.json(
+      { error: 'Formato de solicitud inválido.' },
+      { status: 400 }
+    );
+  }
   const isConfigured = deps?.isConfigured ?? isSupabaseConfigured;
   if (!isConfigured()) {
     return NextResponse.json(
@@ -104,8 +114,12 @@ export async function handleAdminLoginRequest(
     );
   }
 
-  const email = (payload.email ?? '').trim().toLowerCase();
-  const password = payload.password ?? '';
+  const email = (
+    typeof payload.email === 'string' ? payload.email : ''
+  )
+    .trim()
+    .toLowerCase();
+  const password = typeof payload.password === 'string' ? payload.password : '';
 
   if (!email || !password) {
     return NextResponse.json(

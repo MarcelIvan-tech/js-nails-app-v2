@@ -553,7 +553,13 @@ export function CalendarMonthlyPngTemplate({
                       : '#fda4af',
                 }}
               >
-                {isRest ? 'Descanso' : freeCount > 0 ? `${freeCount} libre` : 'Lleno'}
+                {outOfRange
+                  ? '—'
+                  : isRest
+                  ? 'Descanso'
+                  : freeCount > 0
+                  ? `${freeCount} libre`
+                  : 'Lleno'}
               </div>
             </div>
           );

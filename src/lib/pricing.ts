@@ -13,19 +13,23 @@ import type {
   QuoteSummary,
   ServiceItem,
 } from './types';
+import { getOwnRecordValue, isBaseServiceStep } from './validation';
+
+const MAX_DECOR_COUNT = 50;
 
 export function calculateQuote(
   selection: QuoteSelection,
   catalog: Record<string, ServiceItem> = SERVICES_DATABASE,
   fixedDeposit: number = FIXED_DEPOSIT_MXN
 ): QuoteSummary {
-  const baseItem = selection.baseId ? catalog[selection.baseId] ?? null : null;
-  const shapeItem = selection.shapeId
-    ? SHAPES_DATABASE[selection.shapeId] ?? null
-    : null;
-  const retiroItem = selection.retiroId
-    ? catalog[selection.retiroId] ?? null
-    : null;
+  const rawBase = getOwnRecordValue(catalog, selection.baseId);
+  const baseItem = rawBase && isBaseServiceStep(rawBase.step) ? rawBase : null;
+
+  const shapeItem = getOwnRecordValue(SHAPES_DATABASE, selection.shapeId);
+
+  const rawRetiro = getOwnRecordValue(catalog, selection.retiroId);
+  const retiroItem =
+    rawRetiro && rawRetiro.step === 'retiro' ? rawRetiro : null;
 
   const basePrice = baseItem ? baseItem.price : 0;
   const retiroPrice = retiroItem ? retiroItem.price : 0;
@@ -34,18 +38,27 @@ export function calculateQuote(
   let itemsCount = baseItem ? 1 : 0;
   const activeDecors: ActiveDecorItem[] = [];
 
-  for (const [id, rawCount] of Object.entries(selection.decorations)) {
-    const count = Math.max(0, Math.floor(rawCount || 0));
-    const item = catalog[id];
-    if (count > 0 && item) {
-      const subtotal = count * item.price;
-      decorTotal += subtotal;
-      itemsCount += count;
-      activeDecors.push({
-        ...item,
-        count,
-        subtotal,
-      });
+  if (
+    selection.decorations &&
+    typeof selection.decorations === 'object' &&
+    !Array.isArray(selection.decorations)
+  ) {
+    for (const [id, rawCount] of Object.entries(selection.decorations)) {
+      const count = Math.min(
+        MAX_DECOR_COUNT,
+        Math.max(0, Math.floor(Number(rawCount) || 0))
+      );
+      const item = getOwnRecordValue(catalog, id);
+      if (count > 0 && item && item.step === 'decor') {
+        const subtotal = count * item.price;
+        decorTotal += subtotal;
+        itemsCount += count;
+        activeDecors.push({
+          ...item,
+          count,
+          subtotal,
+        });
+      }
     }
   }
 

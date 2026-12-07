@@ -42,7 +42,7 @@ De las capturas enviadas al final de la sesión se detectaron **2 causas puntual
 
 ### A. Base de Datos y Esquema (`supabase/`)
 - `supabase/schema.sql`: 6 tablas con RLS estricto (`admin_emails`, `services`, `studio_settings`, `blocked_dates`, `appointments` con folio automático `#JSN-XXX` e índice único parcial `appointments_unique_confirmed_slot`, `gallery_photos`), función `is_js_nails_admin()` y bucket Storage `gallery`.
-- `supabase/seed.sql`: siembra los **54 servicios oficiales**, configuración inicial (`Lun–Vie`, `10:00`/`13:00`/`17:00`, bloques `150` min / `2.5h`, anticipación `3h`, horizonte `60d`, anticipo `$50 MXN`, WhatsApp `522711045293`), 9 fotos iniciales y correos de administrador autorizados (`darkreach14@gmail.com`, `cyriseth@gmail.com`).
+- `supabase/seed.sql`: siembra los **54 servicios oficiales**, configuración inicial (`Lun–Vie`, `10:00`/`13:00`/`17:00`, bloques `150` min / `2.5h`, anticipación `3h`, horizonte `60d`, anticipo `$50 MXN`, WhatsApp `522711045293`), 9 fotos iniciales y correos de administrador autorizados (ej. `admin1@ejemplo.com`, `admin2@ejemplo.com`).
 
 ### B. Lógica Backend, Seguridad y Motores (`src/lib/`)
 - `src/lib/types.ts`: contratos TypeScript globales (`ServiceItem`, `QuoteSummary`, `StudioSettings`, `AppointmentRecord`, `DayAvailability`, etc.).

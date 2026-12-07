@@ -57,7 +57,7 @@ Validación en navegador real (Desktop y Celular en red 4G/WiFi) sobre la URL p�
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **TC-12** | Visitante público NO ve controles Admin ni PNG | Navegador incógnito sin sesión | Visitar `/`, intentar visitar `/admin` directo | En `/` no existen botones PNG ni barra Admin; `/admin` redirige inmediatamente a `/admin/login` | `[ ]` |
 | **TC-13** | Bloqueo a correo no autorizado (`403`) | Cuenta ajena creada en Auth fuera de `ADMIN_ALLOWED_EMAILS` | Intentar entrar en `/admin/login` con correo ajeno | Rechaza con mensaje de acceso denegado; sesión se destruye | `[ ]` |
-| **TC-14** | Login válido de 2 administradores | Cuentas en `ADMIN_ALLOWED_EMAILS` | Entrar en `/admin/login` con `darkreach14@gmail.com` y luego probar con `cyriseth@gmail.com` | Ambos entran a `/admin`; al volver a `/` aparece barra **`Modo Admin activo • Ir al Panel • Salir`** | `[ ]` |
+| **TC-14** | Login válido de 2 administradores | Cuentas en `ADMIN_ALLOWED_EMAILS` | Entrar en `/admin/login` con `admin1@ejemplo.com` y luego probar con `admin2@ejemplo.com` | Ambos entran a `/admin`; al volver a `/` aparece barra **`Modo Admin activo • Ir al Panel • Salir`** | `[ ]` |
 
 ---
 
